@@ -52,8 +52,18 @@ func DecodeElements[T any](raws []json.RawMessage, what string) ([]T, []string) 
 // FileChecker reports whether a path exists in the reviewed tree.
 type FileChecker func(path string) bool
 
+// missingVerdictWarning explains the verdict of a report that gave none.
+const missingVerdictWarning = "the report gives no verdict, so the analysis reports it as comment"
+
 // ParseReport decodes and validates a reviewer report. Invalid findings are
 // dropped with a warning; structural problems return an error.
+//
+// A report whose only fault is to give no verdict is kept, as "comment": some
+// models write the whole review and leave that one member out, again when they
+// are asked for it, and the findings are worth more than the verdict, which the
+// lead decides on its own. It never counts as an approval. The summary and the
+// findings must be there, so that a stub does not pass for a review of nothing,
+// and a verdict that is given but unknown is still an error.
 func ParseReport(raw []byte, agentID string, changed map[string]bool, exists FileChecker, lim Limits) (*domain.AgentReport, []string, error) {
 	data, err := ExtractJSON(raw, "schema_version")
 	if err != nil {
@@ -80,6 +90,10 @@ func ParseReport(raw []byte, agentID string, changed map[string]bool, exists Fil
 	}
 	if rep.Reviewer.ID != agentID {
 		return nil, nil, fmt.Errorf("reviewer id %q does not match agent %q", rep.Reviewer.ID, agentID)
+	}
+	if rep.Verdict == "" && aux.Findings != nil && strings.TrimSpace(rep.Summary) != "" {
+		rep.Verdict = domain.VerdictComment
+		dw = append(dw, missingVerdictWarning)
 	}
 	if !rep.Verdict.Valid() {
 		return nil, nil, fmt.Errorf("invalid verdict %q", rep.Verdict)

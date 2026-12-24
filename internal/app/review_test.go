@@ -796,6 +796,33 @@ func TestReviewSalvagesAReportCutMidMessage(t *testing.T) {
 	}
 }
 
+// TestReviewKeepsAReportWithoutAVerdict: a complete report that only lacks its
+// verdict is used as it is, without asking the reviewer again.
+func TestReviewKeepsAReportWithoutAVerdict(t *testing.T) {
+	a, _ := newApp(t, agentCfg(t, "r1", config.RoleReviewer, "no-verdict"),
+		agentCfg(t, "r2", config.RoleReviewer, "valid"),
+		agentCfg(t, "lead", config.RoleLead, "valid"))
+	res, err := a.Review(context.Background(), ReviewRequest{Number: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1 := execution(res, "r1")
+	if !r1.Succeeded || r1.Salvaged || r1.ReportRetries != 0 || !strings.Contains(strings.Join(r1.Warnings, "\n"), "gives no verdict") {
+		t.Errorf("manifest: %+v", r1)
+	}
+	raw, err := os.ReadFile(filepath.Join(res.RunDir, "reports", "r1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep domain.AgentReport
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Verdict != domain.VerdictComment || len(rep.Findings) == 0 {
+		t.Errorf("verdict %q, %d findings", rep.Verdict, len(rep.Findings))
+	}
+}
+
 // TestWithGraceKeepsCancellation: the grace period replaces the reviewer's
 // deadline, not its cancellation. A retry nothing can interrupt would outlive
 // Ctrl-C and review.timeout, and the run could not finish before it did.

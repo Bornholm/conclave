@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -45,6 +46,10 @@ const loopMaxFailures = 2
 // loopMark is what the loop hides in the reviews it submits, to know on its
 // next pass which round a pull request is at and what it last reviewed.
 type loopMark struct {
+	// Cycle counts the times the pull request was taken up again after an
+	// approval, for changes its user requested by hand since. The rounds
+	// start over in each.
+	Cycle   int            `json:"cycle,omitempty"`
 	Round   int            `json:"round"`
 	Head    string         `json:"head"`
 	Run     string         `json:"run"`
@@ -60,6 +65,11 @@ var loopMarkRe = regexp.MustCompile(`<!-- conclave-loop (\{[^\n]*?\}) -->`)
 func (m loopMark) String() string {
 	data, _ := json.Marshal(m)
 	return "<!-- conclave-loop " + string(data) + " -->"
+}
+
+// compare orders two marks by cycle, then by round.
+func (m loopMark) compare(o loopMark) int {
+	return cmp.Or(cmp.Compare(m.Cycle, o.Cycle), cmp.Compare(m.Round, o.Round))
 }
 
 // parseLoopMark reads the last mark of a review body.
@@ -87,6 +97,10 @@ const loopSkipDraft = "draft"
 // loopSkipCI is why the loop leaves alone, for now, a pull request whose
 // CI has not finished on its head.
 const loopSkipCI = "CI still running"
+
+// loopSkipByHand is why the loop leaves alone a pull request it approved and
+// whose user requested changes by hand since: it waits for the new head.
+const loopSkipByHand = "changes requested by hand since the approval, no new head"
 
 // ciWait is when the loop first found the CI of a head still running.
 type ciWait struct {
@@ -160,6 +174,8 @@ type loopDecision struct {
 	// reviewed.
 	Skip  string
 	Round int
+	// Cycle is the cycle the round belongs to, see loopMark.
+	Cycle int
 	// Previous is the loop's last review of the pull request, and
 	// PreviousAt when it was submitted.
 	Previous   *loopMark
@@ -184,6 +200,10 @@ type loopDecision struct {
 // has run maxRounds rounds. Only the reviews of me are read for marks: anyone
 // can write one in a review of their own. An included pull request is taken
 // up whoever reviewed it before, and followed like any other from then on.
+//
+// An approval, given or held for the CI, stands until me requests changes by
+// hand after it. The next head then starts a new cycle: a full review, which
+// reads that request in the discussion, and maxRounds rounds again.
 func decideLoop(pr domain.PullRequest, me string, reviews []domain.ForgeReview, maxRounds int, include bool) loopDecision {
 	if strings.EqualFold(pr.Author, me) {
 		return loopDecision{Skip: "opened by the authenticated user"}
@@ -199,7 +219,7 @@ func decideLoop(pr domain.PullRequest, me string, reviews []domain.ForgeReview, 
 		}
 		// The highest round is the last one, whatever order the forge
 		// lists the reviews in.
-		if m, ok := parseLoopMark(rv.Body); ok && (last == nil || m.Round > last.Round || m.Round == last.Round && sameRoundLater(m, rv.SubmittedAt, *last, lastAt)) {
+		if m, ok := parseLoopMark(rv.Body); ok && (last == nil || m.compare(*last) > 0 || m.compare(*last) == 0 && sameRoundLater(m, rv.SubmittedAt, *last, lastAt)) {
 			last, lastAt = &m, rv.SubmittedAt
 		}
 	}
@@ -209,19 +229,54 @@ func decideLoop(pr domain.PullRequest, me string, reviews []domain.ForgeReview, 
 		}
 		return loopDecision{Round: 1}
 	}
+	if last.Verdict == domain.VerdictApprove || last.Held == domain.VerdictApprove {
+		if rv := changesRequestedByHand(me, reviews, lastAt); rv != nil {
+			if pr.Head.SHA == rv.CommitSHA || pr.Head.SHA == last.Head {
+				return loopDecision{Skip: loopSkipByHand, Followed: true}
+			}
+			return loopDecision{Round: 1, Cycle: last.Cycle + 1, Followed: true}
+		}
+	}
 	switch {
 	case last.Verdict == domain.VerdictApprove:
 		return loopDecision{Skip: "approved", Followed: true}
 	case last.Held != "" && last.Head == pr.Head.SHA:
 		// Giving what the round decided is not a round of its own: the
 		// last round's approval is given too.
-		return loopDecision{Round: last.Round, Previous: last, PreviousAt: lastAt, Followed: true, Release: true}
+		return loopDecision{Round: last.Round, Cycle: last.Cycle, Previous: last, PreviousAt: lastAt, Followed: true, Release: true}
 	case last.Round >= maxRounds:
 		return loopDecision{Skip: fmt.Sprintf("%d rounds done", last.Round), Followed: true}
 	case last.Head == pr.Head.SHA:
 		return loopDecision{Skip: "no change since the last round", Followed: true}
 	}
-	return loopDecision{Round: last.Round + 1, Previous: last, PreviousAt: lastAt, Followed: true}
+	return loopDecision{Round: last.Round + 1, Cycle: last.Cycle, Previous: last, PreviousAt: lastAt, Followed: true}
+}
+
+// changesRequestedByHand returns the review by which me requested changes by
+// hand after the given time, nil when there is none or when a later review by
+// hand approved. A plain comment decides nothing, and neither does a review
+// whose time, or the given one, does not parse: the approval then stands.
+func changesRequestedByHand(me string, reviews []domain.ForgeReview, after string) *domain.ForgeReview {
+	latest, err := time.Parse(time.RFC3339, after)
+	if err != nil {
+		return nil
+	}
+	var last *domain.ForgeReview
+	for i, rv := range reviews {
+		if !strings.EqualFold(rv.Author, me) || rv.State != "approved" && rv.State != "changes_requested" {
+			continue
+		}
+		if _, ok := parseLoopMark(rv.Body); ok {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339, rv.SubmittedAt); err == nil && at.After(latest) {
+			last, latest = &reviews[i], at
+		}
+	}
+	if last == nil || last.State != "changes_requested" {
+		return nil
+	}
+	return last
 }
 
 // sameRoundLater reports whether a mark comes after another of the same
@@ -559,7 +614,7 @@ func (l *loop) retrySubmission(ctx context.Context, pr domain.PullRequest, revie
 		// other review of the round, from another loop for one, is; a
 		// release only knows its own run, and the file releasedPath names
 		// keeps it from being given twice.
-		if m, ok := parseLoopMark(rv.Body); ok && strings.EqualFold(rv.Author, l.me) && (m.Round > u.mark.Round || m.Run == u.mark.Run || u.releases == "" && m.Round == u.mark.Round) {
+		if m, ok := parseLoopMark(rv.Body); ok && strings.EqualFold(rv.Author, l.me) && (m.compare(u.mark) > 0 || m.Run == u.mark.Run || u.releases == "" && m.compare(u.mark) == 0) {
 			return false, false
 		}
 	}
@@ -591,6 +646,9 @@ func (l *loop) review(ctx context.Context, pr domain.PullRequest, d loopDecision
 		} else {
 			log.Warn("previous round not found in this clone, the review is a full one", "number", pr.Number, "run", d.Previous.Run)
 		}
+	}
+	if d.Cycle > 0 && d.Round == 1 {
+		log.Info("changes were requested by hand since the approval, the rounds start over", "number", pr.Number, "cycle", d.Cycle)
 	}
 	log.Info("loop review", "number", pr.Number, "title", pr.Title, "round", d.Round, "since", req.Since)
 	res, err := a.Review(ctx, req)
@@ -641,11 +699,11 @@ func (l *loop) release(ctx context.Context, pr domain.PullRequest, d loopDecisio
 		// would outrank on the next pass.
 		round := max(d.Round, min(d.Round+1, cfg.Loop.MaxRounds))
 		log.Warn("previous round not usable, the agents give the verdict the CI held", "number", pr.Number, "run", d.Previous.Run, "round", round, "error", err)
-		return true, l.review(ctx, pr, loopDecision{Round: round, Followed: true, Releases: d.Previous.Run}, ci)
+		return true, l.review(ctx, pr, loopDecision{Round: round, Cycle: d.Cycle, Followed: true, Releases: d.Previous.Run}, ci)
 	}
 	if state == domain.CheckFailure && d.Round < cfg.Loop.MaxRounds {
 		log.Info("CI failed on a head whose approval was held, a new round looks for the cause", "number", pr.Number, "checks", checkNames(ci.Blocking(domain.CheckFailure)))
-		return true, l.review(ctx, pr, loopDecision{Round: d.Round + 1, Previous: d.Previous, PreviousAt: d.PreviousAt, Followed: true, Releases: d.Previous.Run}, ci)
+		return true, l.review(ctx, pr, loopDecision{Round: d.Round + 1, Cycle: d.Cycle, Previous: d.Previous, PreviousAt: d.PreviousAt, Followed: true, Releases: d.Previous.Run}, ci)
 	}
 	// A failure to write the release is this clone's, not the previous
 	// round's: it is tried again on every pass, costing no agent, rather
@@ -762,7 +820,7 @@ func (l *loop) publish(ctx context.Context, pr domain.PullRequest, d loopDecisio
 		}
 		body = comment.Body
 	}
-	mark := loopMark{Round: d.Round, Head: review.Meta.HeadSHA, Run: review.Meta.RunID, Verdict: review.Verdict, Held: review.HeldByCI}
+	mark := loopMark{Cycle: d.Cycle, Round: d.Round, Head: review.Meta.HeadSHA, Run: review.Meta.RunID, Verdict: review.Verdict, Held: review.HeldByCI}
 	// The comment was cut to leave the mark its room: the body the forge
 	// receives is the one that was checked.
 	body += "\n\n" + mark.String() + "\n"

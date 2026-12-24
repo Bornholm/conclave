@@ -26,7 +26,9 @@ A pull request reviewed before the loop took it up is never followed, new pushes
 
 Once the loop has reviewed a pull request, it follows it whoever reviews it after. It starts a new round when the head has moved since its last review. It stops when its last review approved, or when `loop.max_rounds` rounds are done, 3 by default. A pull request whose head has not moved is left alone, even if the author answered in the discussion. The answers are read at the next push.
 
-The loop finds its own reviews again through a mark hidden in each one, an HTML comment holding the round, the head reviewed, the run and the verdict. Only the reviews of the token's account are read for marks: anyone can paste one into a review of their own. The state lives on the forge, so a loop restarted elsewhere picks up where the last one stopped.
+An approval stands until the token's account requests changes by hand, in a review submitted after it. The loop then takes the pull request up again at the next push: the rounds start over at 1, `loop.max_rounds` of them again, with a full review that reads the request in the discussion. Until that push it leaves the pull request alone, with the reason `changes requested by hand since the approval, no new head`, and an approval the CI held back is not given either. A comment by hand, a request for changes from someone else, or one followed by an approval by hand, does not reopen anything. Neither does a request for changes by hand once `loop.max_rounds` rounds ended without an approval.
+
+The loop finds its own reviews again through a mark hidden in each one, an HTML comment holding the round, the cycle once the rounds have started over, the head reviewed, the run and the verdict. Only the reviews of the token's account are read for marks: anyone can paste one into a review of their own. The state lives on the forge, so a loop restarted elsewhere picks up where the last one stopped.
 
 ## A round
 

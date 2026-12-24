@@ -89,6 +89,86 @@ func TestDecideLoop(t *testing.T) {
 	}
 }
 
+// TestDecideLoopReopenedByHand: changes the user requests by hand after the
+// loop approved take the approval back, and the next head starts a new cycle.
+func TestDecideLoopReopenedByHand(t *testing.T) {
+	pr := domain.PullRequest{Number: 1, Author: "alice", State: "open", Head: domain.RepositoryRef{SHA: "h3"}}
+	at := func(minute int) string { return fmt.Sprintf("2026-01-01T00:%02d:00Z", minute) }
+	mark := func(minute int, m loopMark) domain.ForgeReview {
+		m.Run = "run"
+		return domain.ForgeReview{Author: "me", Body: m.String(), CommitSHA: m.Head, SubmittedAt: at(minute)}
+	}
+	hand := func(minute int, author, state, head string) domain.ForgeReview {
+		return domain.ForgeReview{Author: author, State: state, Body: "By hand.", CommitSHA: head, SubmittedAt: at(minute)}
+	}
+	approved := mark(10, loopMark{Round: 4, Head: "h1", Verdict: domain.VerdictApprove})
+	held := func(head string) domain.ForgeReview {
+		return mark(10, loopMark{Round: 1, Head: head, Verdict: domain.VerdictComment, Held: domain.VerdictApprove})
+	}
+	request := hand(20, "me", "changes_requested", "h2")
+	untimed := request
+	untimed.SubmittedAt = ""
+	for _, c := range []struct {
+		name         string
+		reviews      []domain.ForgeReview
+		skip         string
+		cycle, round int
+		previous     bool
+	}{
+		{name: "requested after the approval", reviews: []domain.ForgeReview{approved, request}, cycle: 1, round: 1},
+		{name: "listed newest first", reviews: []domain.ForgeReview{request, approved}, cycle: 1, round: 1},
+		{name: "requested before the approval", reviews: []domain.ForgeReview{hand(5, "me", "changes_requested", "h1"), approved}, skip: "approved"},
+		{name: "no new head since", reviews: []domain.ForgeReview{approved, hand(20, "me", "changes_requested", "h3")}, skip: loopSkipByHand},
+		{name: "requested on an older head than the approved one", reviews: []domain.ForgeReview{mark(10, loopMark{Round: 1, Head: "h3", Verdict: domain.VerdictApprove}), request}, skip: loopSkipByHand},
+		{name: "approved by hand since", reviews: []domain.ForgeReview{approved, request, hand(30, "me", "approved", "h2")}, skip: "approved"},
+		{name: "commented by hand since", reviews: []domain.ForgeReview{approved, request, hand(30, "me", "commented", "h3")}, cycle: 1, round: 1},
+		{name: "only commented by hand", reviews: []domain.ForgeReview{approved, hand(20, "me", "commented", "h2")}, skip: "approved"},
+		{name: "requested by someone else", reviews: []domain.ForgeReview{approved, hand(20, "bob", "changes_requested", "h2")}, skip: "approved"},
+		{name: "no time to compare", reviews: []domain.ForgeReview{approved, untimed}, skip: "approved"},
+		{name: "held approval, same head", reviews: []domain.ForgeReview{held("h3"), hand(20, "me", "changes_requested", "h3")}, skip: loopSkipByHand},
+		{name: "held approval, new head", reviews: []domain.ForgeReview{held("h1"), request}, cycle: 1, round: 1},
+		{name: "the new cycle goes on", reviews: []domain.ForgeReview{approved, request, mark(30, loopMark{Cycle: 1, Round: 1, Head: "h2", Verdict: domain.VerdictRequestChanges})}, cycle: 1, round: 2, previous: true},
+		{name: "the new cycle approved", reviews: []domain.ForgeReview{mark(30, loopMark{Cycle: 1, Round: 1, Head: "h2", Verdict: domain.VerdictApprove}), approved, request}, skip: "approved"},
+		{name: "reopened again", reviews: []domain.ForgeReview{approved, request, mark(30, loopMark{Cycle: 1, Round: 2, Head: "h2", Verdict: domain.VerdictApprove}), hand(40, "me", "changes_requested", "h2")}, cycle: 2, round: 1},
+		{name: "rounds done without an approval", reviews: []domain.ForgeReview{mark(10, loopMark{Round: 3, Head: "h1", Verdict: domain.VerdictRequestChanges}), request}, skip: "3 rounds done"},
+	} {
+		d := decideLoop(pr, loopUser, c.reviews, 3, false)
+		if d.Skip != c.skip || d.Cycle != c.cycle || d.Round != c.round || (d.Previous != nil) != c.previous || d.Release || !d.Followed {
+			t.Errorf("%s: %+v", c.name, d)
+		}
+	}
+}
+
+// TestLoopStartsOverAfterChangesRequestedByHand runs the whole cycle: approved
+// by the loop, changes requested by hand, then a push.
+func TestLoopStartsOverAfterChangesRequestedByHand(t *testing.T) {
+	a, f, dir := newLoopApp(t, agentCfg(t, "r1", config.RoleReviewer, "approving"), agentCfg(t, "lead", config.RoleLead, "approving"))
+	a.Config.Loop.MaxRounds = 1
+	ctx := context.Background()
+	pass := func(want int, when string) {
+		t.Helper()
+		if err := a.Loop(ctx, LoopRequest{Once: true}); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.reviews[7]) != want {
+			t.Fatalf("%s: %d reviews, want %d: %+v", when, len(f.reviews[7]), want, f.reviews[7])
+		}
+	}
+	pass(1, "first round")
+	f.reviews[7] = append(f.reviews[7], domain.ForgeReview{Author: loopUser, State: "changes_requested", Body: "Please fix.", CommitSHA: f.pr.Head.SHA, SubmittedAt: "2026-01-01T00:00:01Z"})
+	pass(2, "changes requested by hand, same head")
+	advanceHead(t, a, dir)
+	pass(3, "new head")
+	m, ok := parseLoopMark(f.reviews[7][2].Body)
+	if !ok || m.Cycle != 1 || m.Round != 1 || m.Head != f.pr.Head.SHA {
+		t.Errorf("mark: %+v", m)
+	}
+	// The new cycle approved: the pull request is left alone again, whatever
+	// is pushed.
+	f.pr.Head.SHA = "another"
+	pass(3, "approved again")
+}
+
 func TestParseLoopMark(t *testing.T) {
 	m := loopMark{Round: 2, Head: "abc", Run: "r", Verdict: domain.VerdictComment}
 	got, ok := parseLoopMark("body " + loopMark{Round: 1, Head: "old"}.String() + "\n" + m.String())

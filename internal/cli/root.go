@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -43,6 +44,9 @@ Usage:
   conclave agents check [--config PATH]
   conclave agents install AGENTS [--project PATH] [--force]
   conclave version
+
+Every command that reads the configuration takes [--profile NAME], or CONCLAVE_PROFILE,
+to apply one of its profiles.
 `
 
 // Main runs the CLI and returns the process exit code.
@@ -101,8 +105,8 @@ func newLogger(w io.Writer, verbose bool) *slog.Logger {
 
 // loadConfig loads the configuration, then its env file into the
 // environment, before anything reads a token or starts an agent.
-func loadConfig(path string) (*config.Config, error) {
-	cfg, err := config.Load(path)
+func loadConfig(path, profile string) (*config.Config, error) {
+	cfg, err := config.LoadProfile(path, selectedProfile(profile))
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +114,36 @@ func loadConfig(path string) (*config.Config, error) {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// profileFlag adds --profile. A blank name is refused rather than ignored:
+// most likely an unset variable, and the run would use another provider than
+// the one meant.
+func profileFlag(fs *flag.FlagSet) *string {
+	var name string
+	fs.Func("profile", "configuration profile to apply (default: "+config.ProfileEnv+", then the configuration's profile)", func(v string) error {
+		if strings.TrimSpace(v) == "" {
+			return errors.New("no profile name")
+		}
+		name = v
+		return nil
+	})
+	return &name
+}
+
+// selectedProfile is the profile of the command line, else the one of the
+// environment. Empty leaves the choice to the configuration.
+func selectedProfile(name string) string {
+	if name != "" {
+		return name
+	}
+	return strings.TrimSpace(os.Getenv(config.ProfileEnv))
+}
+
+// lateProfile reports whether the env file set the variable that selects the
+// profile: the configuration names that file, so it was already loaded.
+func lateProfile(cfg *config.Config) bool {
+	return slices.Contains(cfg.Env.Set, config.ProfileEnv)
 }
 
 // logSources names the configuration files inherited and the env file
@@ -120,6 +154,12 @@ func logSources(logger *slog.Logger, cfg *config.Config) {
 	for _, src := range cfg.Inherited() {
 		logger.Info("configuration inherited", "file", src)
 	}
+	if cfg.Profile != "" {
+		logger.Info("profile applied", "profile", cfg.Profile)
+	}
+	if lateProfile(cfg) {
+		logger.Warn("the env file is read after the configuration: it cannot select the profile", "file", cfg.Env.File, "variable", config.ProfileEnv)
+	}
 	switch env := cfg.Env; {
 	case env.Ignored != nil:
 		logger.Warn("env file ignored: it cannot be read or does not parse", "file", env.File, "error", env.Ignored)
@@ -128,6 +168,20 @@ func logSources(logger *slog.Logger, cfg *config.Config) {
 		if len(env.Refused) > 0 {
 			logger.Warn("env file variables refused: protected", "file", env.File, "variables", env.Refused)
 		}
+	}
+}
+
+// printProfile says, for the commands that check rather than run, which
+// profile was applied and which ones there are.
+func printProfile(w io.Writer, cfg *config.Config) {
+	switch {
+	case cfg.Profile != "":
+		fmt.Fprintf(w, "✓ profile %s (declared: %s)\n", cfg.Profile, names(cfg.ProfileNames))
+	case len(cfg.ProfileNames) > 0:
+		fmt.Fprintf(w, "✓ no profile applied (declared: %s)\n", names(cfg.ProfileNames))
+	}
+	if lateProfile(cfg) {
+		fmt.Fprintf(w, "! %s sets %s, which has no effect there: the env file is read after the configuration\n", cfg.Env.File, config.ProfileEnv)
 	}
 }
 

@@ -98,7 +98,7 @@ func staleCommands(a integration.Agent, path string) []string {
 		return nil
 	}
 	// The commands are read, not run: the env file is not needed.
-	cfg, err := config.Load(path)
+	cfg, err := config.LoadProfile(path, selectedProfile(""))
 	if err != nil {
 		return []string{fmt.Sprintf("agent commands not checked: %v", err)}
 	}
@@ -128,10 +128,11 @@ var installMarks = map[integration.Status]string{
 func runAgentsCheck(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("agents check", stderr)
 	configPath := fs.String("config", config.DefaultFileName, "configuration file")
+	profile := profileFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfg, err := loadConfig(*configPath)
+	cfg, err := loadConfig(*configPath, *profile)
 	if err != nil {
 		return err
 	}
@@ -139,6 +140,7 @@ func runAgentsCheck(ctx context.Context, args []string, stdout, stderr io.Writer
 	for _, src := range cfg.Inherited() {
 		fmt.Fprintf(stdout, "✓ inherits %s\n", src)
 	}
+	printProfile(stdout, cfg)
 	printEnv(stdout, cfg.Env)
 	failed := 0
 	for _, a := range cfg.Agents {

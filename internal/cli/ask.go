@@ -26,6 +26,7 @@ func runAsk(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	contextPath := fs.String("context", "", "file holding the context to answer against, \"-\" for standard input")
 	project := fs.String("project", "", "path of the repository the question is about (\".\" for the current one)")
 	configPath := fs.String("config", config.DefaultFileName, "configuration file")
+	profile := profileFlag(fs)
 	format := fs.String("format", "", "output format: markdown or json (default: configuration)")
 	rev := fs.String("rev", "HEAD", "revision the agents read, with --project")
 	keep := fs.Bool("keep-worktrees", false, "keep the temporary working directories after the run")
@@ -70,7 +71,7 @@ func runAsk(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	if err != nil {
 		return err
 	}
-	cfg, err := loadConfig(resolved)
+	cfg, err := loadConfig(resolved, *profile)
 	if err != nil {
 		return err
 	}

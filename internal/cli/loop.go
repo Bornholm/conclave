@@ -46,6 +46,7 @@ func (l *includeList) Set(v string) error {
 func runLoop(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("loop", stderr)
 	configPath := fs.String("config", config.DefaultFileName, "configuration file")
+	profile := profileFlag(fs)
 	once := fs.Bool("once", false, "make one pass over the open pull requests, then exit")
 	dryRun := fs.Bool("dry-run", false, "make one pass and print the comments instead of submitting them")
 	interval := fs.Duration("interval", 0, "time between two passes (default: loop.interval)")
@@ -63,7 +64,7 @@ func runLoop(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if *interval < 0 || *maxRounds < 0 {
 		return errors.New("--interval and --max-rounds must be positive")
 	}
-	cfg, err := loadConfig(*configPath)
+	cfg, err := loadConfig(*configPath, *profile)
 	if err != nil {
 		return err
 	}

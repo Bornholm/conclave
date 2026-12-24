@@ -30,6 +30,7 @@ func (s *stringList) Set(v string) error {
 func runTriage(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("triage", stderr)
 	configPath := fs.String("config", config.DefaultFileName, "configuration file")
+	profile := profileFlag(fs)
 	format := fs.String("format", "", "output format: markdown or json (default: configuration)")
 	rev := fs.String("rev", "HEAD", "revision the agents read the code at")
 	all := fs.Bool("all", false, "triage the issues matching the filters instead of the given numbers")
@@ -77,7 +78,7 @@ func runTriage(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		}
 	}
 
-	cfg, err := loadConfig(*configPath)
+	cfg, err := loadConfig(*configPath, *profile)
 	if err != nil {
 		return err
 	}

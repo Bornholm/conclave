@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bornholm/conclave/internal/config"
 	"github.com/bornholm/conclave/internal/domain"
 	"github.com/bornholm/conclave/internal/integration"
 	"github.com/bornholm/conclave/internal/testutil"
@@ -18,6 +19,51 @@ import (
 // isolated starts a configuration a test writes: it inherits nothing from
 // the directories above the test's own.
 const isolated = "inherits: false\n"
+
+// TestMain drops the profile of the developer's shell: the configurations the
+// tests write do not declare it.
+func TestMain(m *testing.M) {
+	os.Unsetenv(config.ProfileEnv)
+	os.Exit(m.Run())
+}
+
+func TestProfileSelection(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	yaml := isolated + `version: 1
+forge: {provider: github}
+profile: a
+profiles:
+  a: {vars: {cmd: echo}}
+  b: {vars: {cmd: cat}}
+  broken: {vars: {cmd: echo}, agents: [{id: lead, disabled: true}]}
+agents: [{id: rev, role: reviewer, command: ["${vars.cmd}"]}, {id: lead, role: lead, command: ["${vars.cmd}"]}]
+`
+	os.WriteFile(".conclave.yaml", []byte(yaml), 0o644)
+	check := func(want string, args ...string) {
+		t.Helper()
+		var out, errb bytes.Buffer
+		Main(args, &out, &errb)
+		if got := out.String() + errb.String(); !strings.Contains(got, want) {
+			t.Errorf("%v: missing %q in:\n%s", args, want, got)
+		}
+	}
+	check("✓ profile a (declared: a, b, broken)\n", "agents", "check")
+	t.Setenv(config.ProfileEnv, "b")
+	check("✓ profile b (", "agents", "check")
+	check("✓ profile a (", "agents", "check", "--profile", "a")
+	check("no profile name", "agents", "check", "--profile", "")
+	check(`profile "nope" is not declared`, "review", "1", "--profile", "nope")
+	// The profiles not applied are checked as well.
+	check(`profile "broken": agents: exactly one lead is required, got 0`, "config", "validate")
+	// The env file is named by the configuration: it comes too late to
+	// choose its profile, and that is said.
+	t.Setenv(config.ProfileEnv, "")
+	os.WriteFile(".env", []byte(config.ProfileEnv+"=b\n"), 0o600)
+	check("✓ profile a (", "agents", "check")
+	os.Unsetenv(config.ProfileEnv)
+	check("sets CONCLAVE_PROFILE, which has no effect there", "agents", "check")
+}
 
 func TestConfigValidateListsTheInheritedFiles(t *testing.T) {
 	top := t.TempDir()

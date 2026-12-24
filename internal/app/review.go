@@ -265,7 +265,7 @@ func (a *App) Review(ctx context.Context, req ReviewRequest) (*ReviewResult, err
 		changed: agent.ChangedSet(pr.ChangedFiles),
 		runner:  &agent.Runner{Process: a.process(), TempDir: runTmp},
 		manifest: &domain.RunManifest{
-			ID: runID, StartedAt: now, Status: domain.RunRunning, ConfigSources: a.Config.Sources,
+			ID: runID, StartedAt: now, Status: domain.RunRunning, ConfigSources: a.Config.Sources, Profile: a.Config.Profile,
 			Forge: forgeName, Owner: repo.Owner, Repo: repo.Name, PRNumber: pr.Number, Branch: localBranch(pr),
 			BaseSHA: pr.Base.SHA, HeadSHA: pr.Head.SHA, MergeBaseSHA: mergeBase,
 		},

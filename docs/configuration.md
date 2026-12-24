@@ -45,6 +45,62 @@ The search goes up to the filesystem root, and the home directory is not special
 
 An inherited file can declare agents, that is commands Conclave runs. On Unix, an inherited file must belong to you or to root and be writable by its owner only, or the run stops with an error naming it: a `.conclave.yaml` another user left in `/tmp` is not run as yours. Running as root, only root's files are inherited. An inherited file you cannot read stops the run as well, rather than being skipped. An inherited file with nothing but comments declares nothing. Elsewhere, on Windows, an inherited file is read without that check, and `inherits: false` is the only guard. `conclave config validate` lists every file inherited, every run logs them, and the run's `manifest.json` records them in `config_sources`.
 
+## Variables and profiles
+
+A provider runs out of quota, and the same agents have to run through another one. Declare what changes in a profile, and switch with a flag instead of editing the file:
+
+```yaml
+version: 1
+profile: opencode-go              # applied when nothing else selects one
+
+vars:
+  lead_model: claude-opus-5
+
+profiles:
+  opencode-go:
+    vars: {provider: opencode-go/}
+  openrouter: &openrouter
+    vars: {provider: openrouter/deepseek/}
+  openrouter-no-claude:           # Claude is out of quota too: Pi leads
+    <<: *openrouter
+    agents:
+      - {id: claude, disabled: true}
+      - id: lead
+        model: ""
+        command: [pi, --print, --no-session, --mode, json, --model, "${vars.provider}deepseek-v4.1-flash"]
+        output: pi-json
+        max_output_bytes: 33554432
+
+agents:
+  - id: pi
+    role: reviewer
+    command: [pi, --print, --no-session, --mode, json, --model, "${vars.provider}deepseek-v4.1-flash"]
+    output: pi-json
+    max_output_bytes: 33554432
+  - id: claude
+    role: reviewer
+    command: [claude, --print, --output-format, json, --permission-mode, plan]
+  - id: lead
+    role: lead
+    model: "${vars.lead_model}"
+    command: [claude, --print, --output-format, json, --permission-mode, plan, --model, "${vars.lead_model}"]
+```
+
+```bash
+conclave review 123 --profile openrouter
+CONCLAVE_PROFILE=openrouter-no-claude conclave review 123
+```
+
+`--profile` wins over `CONCLAVE_PROFILE`, which wins over the `profile` key. A name that is not declared is an error. The variable suits a shell session, or the skills that run Conclave for you. In the env file it has no effect, and a warning says so: that file is read after the configuration, which names it. `conclave loop` reads its configuration once, when it starts: restart it to change profile.
+
+`${vars.name}` is replaced in the text values of the configuration, an agent's `command`, `model` or `environment` for instance. A variable that is not declared is an error. Everything else is left as written, `${HOME}` in a `sh -c` command and `{worktree}` included. A variable cannot be used in a key, in an agent's `id`, or in a number, a duration or a boolean, and its value cannot refer to another variable. It cannot stand for a whole list either: a profile replaces a `command` by declaring it.
+
+A profile holds any section of the configuration, `vars`, `env_file`, `review` or `agents` alike, but not `version`, `inherits`, or profiles of its own. It is merged by the rules of [inheritance](#inheritance): key by key, agents by `id`, other lists replaced. An agent declared with `disabled: true` can be turned on by the profile that wants it, with `disabled: false`. A profile named with nothing in it is valid, and changes nothing.
+
+The profile is applied last, once the files are merged. Profiles declared in a parent directory are therefore available in every project below it, and the one selected wins over the project's own file too. Two files that declare the same profile have the two merged.
+
+`conclave config validate` names the profile applied, lists the others and checks that each of them loads. Every run logs its profile and records it as `profile` in `manifest.json`.
+
 ## Environment file
 
 `review`, `loop`, `triage`, `plan`, `ask`, `config validate` and `agents check` read `.env` in the working directory into their environment, before they read the forge token or start an agent, so `GITEA_TOKEN` or an agent's API key can live next to the project rather than in your shell. `env_file` names another file, relative to the working directory, not to the configuration file that names it, or absolute. `.env` is optional: missing, nothing happens, and when it cannot be read or does not parse, written for another tool for instance, it is ignored with a warning and nothing is set from it. Any other file `env_file` names must exist and parse, or the command stops.

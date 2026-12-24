@@ -67,8 +67,13 @@ func runConfigValidate(ctx context.Context, args []string, stdout, stderr io.Wri
 		if name == cfg.Profile {
 			continue
 		}
-		if _, err := config.LoadProfile(*configPath, name); err != nil {
+		other, err := config.LoadProfile(*configPath, name)
+		if err != nil {
 			fail("%v", err)
+			continue
+		}
+		if err := other.CheckEnv(); err != nil {
+			fail("profile %q: %v", name, err)
 		}
 	}
 

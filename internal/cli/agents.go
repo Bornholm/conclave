@@ -35,6 +35,7 @@ func runAgentsInstall(ctx context.Context, args []string, stdout, stderr io.Writ
 	project := fs.String("project", "", "install into the repository holding PATH, at its root (\".\" for the current one), instead of the user configuration")
 	force := fs.Bool("force", false, "replace files that differ from the bundled version")
 	configPath := fs.String("config", config.DefaultFileName, "configuration whose agent commands are checked for what the install replaces, when it exists (with --project, the one at its root)")
+	profile := profileFlag(fs)
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
 		return err
@@ -48,7 +49,7 @@ func runAgentsInstall(ctx context.Context, args []string, stdout, stderr io.Writ
 		return errors.New("--project needs a path, \".\" for the current repository")
 	}
 	if len(positional) != 1 {
-		return fmt.Errorf("usage: conclave agents install <%s> [--project PATH] [--force]", strings.Join(integration.Agents(), "|"))
+		return fmt.Errorf("usage: conclave agents install <%s> [--project PATH] [--profile NAME] [--force]", strings.Join(integration.Agents(), "|"))
 	}
 	a, err := integration.Lookup(positional[0])
 	if err != nil {
@@ -82,7 +83,7 @@ func runAgentsInstall(ctx context.Context, args []string, stdout, stderr io.Writ
 			fmt.Fprintf(stdout, "! %s\n", w)
 		}
 	}
-	for _, w := range staleCommands(a, *configPath) {
+	for _, w := range staleCommands(a, *configPath, *profile) {
 		fmt.Fprintf(stdout, "! %s\n", w)
 	}
 	return err
@@ -93,12 +94,12 @@ func runAgentsInstall(ctx context.Context, args []string, stdout, stderr io.Writ
 // configuration is not this command's concern: it says nothing then. One
 // that does not load, an inherited file refused for instance, is said, since
 // its commands then go unchecked.
-func staleCommands(a integration.Agent, path string) []string {
+func staleCommands(a integration.Agent, path, profile string) []string {
 	if _, err := os.Stat(path); err != nil {
 		return nil
 	}
 	// The commands are read, not run: the env file is not needed.
-	cfg, err := config.LoadProfile(path, selectedProfile(""))
+	cfg, err := config.LoadProfile(path, selectedProfile(profile))
 	if err != nil {
 		return []string{fmt.Sprintf("agent commands not checked: %v", err)}
 	}

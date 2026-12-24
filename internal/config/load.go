@@ -56,7 +56,7 @@ func LoadProfile(path, profile string) (*Config, error) {
 	}
 	merged := chain[len(chain)-1]
 	for i := len(chain) - 2; i >= 0; i-- {
-		merge(merged, chain[i], "")
+		merge(merged, chain[i])
 	}
 	// inherits says where the search stops, for one file: it is not part of
 	// the configuration they make together.
@@ -210,20 +210,20 @@ func flattenMergeKeys(n *yaml.Node) {
 
 // merge merges src over dst, in place. A mapping merges key by key, so a file
 // sets only the fields it names; anything else, a list included, replaces
-// what dst had. The one exception is the agents list, merged by id: an agent
-// whose id dst already has is merged over it, a new one is added after.
-func merge(dst, src *yaml.Node, path string) {
+// what dst had. The one exception is the agents list, the document's or a
+// profile's, merged by id: an agent whose id dst already has is merged over
+// it, a new one is added after. No other list goes by that name.
+func merge(dst, src *yaml.Node) {
 	for i := 0; i+1 < len(src.Content); i += 2 {
 		key, value := src.Content[i], src.Content[i+1]
-		name := path + key.Value
 		j := mappingIndex(dst, key.Value)
 		switch {
 		case j < 0:
 			dst.Content = append(dst.Content, key, value)
-		case name == "agents" && dst.Content[j+1].Kind == yaml.SequenceNode && value.Kind == yaml.SequenceNode:
+		case key.Value == "agents" && dst.Content[j+1].Kind == yaml.SequenceNode && value.Kind == yaml.SequenceNode:
 			mergeAgents(dst.Content[j+1], value)
 		case dst.Content[j+1].Kind == yaml.MappingNode && value.Kind == yaml.MappingNode:
-			merge(dst.Content[j+1], value, name+".")
+			merge(dst.Content[j+1], value)
 		default:
 			dst.Content[j+1] = value
 		}
@@ -248,7 +248,7 @@ func mergeAgents(dst, src *yaml.Node) {
 			}
 			continue
 		}
-		merge(dst.Content[k], agent, "agents[].")
+		merge(dst.Content[k], agent)
 	}
 }
 

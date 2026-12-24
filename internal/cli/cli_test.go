@@ -30,12 +30,16 @@ func TestMain(m *testing.M) {
 func TestProfileSelection(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
+	if out, err := exec.Command("git", "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
 	yaml := isolated + `version: 1
 forge: {provider: github}
 profile: a
 profiles:
   a: {vars: {cmd: echo}}
   b: {vars: {cmd: cat}}
+  noenv: {vars: {cmd: echo}, env_file: missing.env}
   broken: {vars: {cmd: echo}, agents: [{id: lead, disabled: true}]}
 agents: [{id: rev, role: reviewer, command: ["${vars.cmd}"]}, {id: lead, role: lead, command: ["${vars.cmd}"]}]
 `
@@ -48,7 +52,7 @@ agents: [{id: rev, role: reviewer, command: ["${vars.cmd}"]}, {id: lead, role: l
 			t.Errorf("%v: missing %q in:\n%s", args, want, got)
 		}
 	}
-	check("✓ profile a (declared: a, b, broken)\n", "agents", "check")
+	check("✓ profile a (declared: a, b, broken, noenv)\n", "agents", "check")
 	t.Setenv(config.ProfileEnv, "b")
 	check("✓ profile b (", "agents", "check")
 	check("✓ profile a (", "agents", "check", "--profile", "a")
@@ -56,6 +60,8 @@ agents: [{id: rev, role: reviewer, command: ["${vars.cmd}"]}, {id: lead, role: l
 	check(`profile "nope" is not declared`, "review", "1", "--profile", "nope")
 	// The profiles not applied are checked as well.
 	check(`profile "broken": agents: exactly one lead is required, got 0`, "config", "validate")
+	check(`profile "noenv": env_file `+filepath.Join(dir, "missing.env"), "config", "validate")
+	check("✓ created", "agents", "install", "claude", "--project", ".", "--profile", "b")
 	// The env file is named by the configuration: it comes too late to
 	// choose its profile, and that is said.
 	t.Setenv(config.ProfileEnv, "")
@@ -580,12 +586,12 @@ func TestStaleCommandsSaysWhenTheConfigurationDoesNotLoad(t *testing.T) {
 	os.WriteFile(project, []byte(stale), 0o644)
 	// The parent others can write is refused: the commands go unchecked,
 	// and the install says so instead of saying nothing.
-	if w := staleCommands(pi, project); len(w) != 1 || !strings.Contains(w[0], "agent commands not checked") || !strings.Contains(w[0], parent) {
+	if w := staleCommands(pi, project, ""); len(w) != 1 || !strings.Contains(w[0], "agent commands not checked") || !strings.Contains(w[0], parent) {
 		t.Errorf("warnings: %q", w)
 	}
 	// Loaded, a stale command is pointed at the inherited files as well.
 	os.Chmod(parent, 0o644)
-	if w := staleCommands(pi, project); len(w) != 1 || !strings.Contains(w[0], "or a file it inherits ("+parent+")") {
+	if w := staleCommands(pi, project, ""); len(w) != 1 || !strings.Contains(w[0], "or a file it inherits ("+parent+")") {
 		t.Errorf("warnings: %q", w)
 	}
 }

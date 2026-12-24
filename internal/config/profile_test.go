@@ -141,6 +141,35 @@ func TestLoadRefusesProfileMistakes(t *testing.T) {
 	}
 }
 
+// The agents of a profile two files declare merge by id, like the agents of
+// the files themselves.
+func TestLoadMergesTheAgentsOfAProfileById(t *testing.T) {
+	top := t.TempDir()
+	writeConfig(t, filepath.Join(top, DefaultFileName), profilesYAML)
+	project := filepath.Join(top, "project", DefaultFileName)
+	writeConfig(t, project, "profiles: {xolo-no-claude: {agents: [{id: lead, model: project}]}}\n")
+	cfg, err := LoadProfile(project, "xolo-no-claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lead := cfg.Lead(); lead.Model != "project" || lead.Command[0] != "pi" {
+		t.Errorf("lead: %+v", lead)
+	}
+	if agentByID(cfg, "claude").ID != "" {
+		t.Error("the agent the inherited profile disables still runs")
+	}
+}
+
+// Only the agent's own id is out of reach of the variables.
+func TestLoadReplacesAVariableInAnEnvironmentNamedID(t *testing.T) {
+	p := filepath.Join(t.TempDir(), DefaultFileName)
+	writeConfig(t, p, "inherits: false\nvars: {x: v}\n"+strings.Replace(validYAML, "command: [echo]", "command: [echo]\n    environment: {id: \"${vars.x}\"}", 1))
+	cfg, err := Load(p)
+	if err != nil || agentByID(cfg, "rev").Environment["id"] != "v" {
+		t.Errorf("environment: %v", err)
+	}
+}
+
 // A merge key's fields are the file's own: they win over the inherited ones,
 // and lose to the fields written next to the key.
 func TestLoadMergeKeysWinOverTheInheritedFile(t *testing.T) {

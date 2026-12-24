@@ -121,7 +121,7 @@ func resolveProfile(root *yaml.Node, name string) (string, []string, error) {
 		// A profile with nothing in it is a null, not a mapping: it
 		// changes nothing.
 		if selected.Kind == yaml.MappingNode {
-			merge(root, selected, "")
+			merge(root, selected)
 		}
 	}
 	vars := map[string]string{}
@@ -157,9 +157,6 @@ func substitute(n *yaml.Node, vars map[string]string, path string) error {
 			if strings.Contains(key.Value, varPrefix) {
 				return fmt.Errorf("%s: a variable cannot be used in a key", at)
 			}
-			if key.Value == "id" && strings.HasPrefix(path, "agents[") && strings.Contains(value.Value, varPrefix) {
-				return fmt.Errorf("%s: a variable cannot be used in an agent id", at)
-			}
 			if err := substitute(value, vars, at); err != nil {
 				return err
 			}
@@ -169,6 +166,9 @@ func substitute(n *yaml.Node, vars map[string]string, path string) error {
 			at := fmt.Sprintf("%s[%d]", path, i)
 			if id := agentID(item); path == "agents" && id != "" {
 				at = fmt.Sprintf("agents[%s]", id)
+				if strings.Contains(id, varPrefix) {
+					return fmt.Errorf("%s.id: a variable cannot be used in an agent id", at)
+				}
 			}
 			if err := substitute(item, vars, at); err != nil {
 				return err

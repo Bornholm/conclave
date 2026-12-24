@@ -91,7 +91,7 @@ conclave review 123 --profile openrouter
 CONCLAVE_PROFILE=openrouter-no-claude conclave review 123
 ```
 
-`--profile` wins over `CONCLAVE_PROFILE`, which wins over the `profile` key. A name that is not declared is an error. The variable suits a shell session, or the skills that run Conclave for you. In the env file it has no effect, and a warning says so: that file is read after the configuration, which names it. `conclave loop` reads its configuration once, when it starts: restart it to change profile.
+`--profile` wins over `CONCLAVE_PROFILE`, which wins over the `profile` key. A name that is not declared is an error. The variable suits a shell session, or the skills that run Conclave for you; exported everywhere, it also stops Conclave in a project that does not have that profile, rather than letting it run on another provider than the one asked for. In the env file it has no effect, and a warning says so: that file is read after the configuration, which names it. `conclave loop` reads its configuration once, when it starts: restart it to change profile.
 
 `${vars.name}` is replaced in the text values of the configuration, an agent's `command`, `model` or `environment` for instance. A variable that is not declared is an error. Everything else is left as written, `${HOME}` in a `sh -c` command and `{worktree}` included. A variable cannot be used in a key, in an agent's `id`, or in a number, a duration or a boolean, and its value cannot refer to another variable. It cannot stand for a whole list either: a profile replaces a `command` by declaring it.
 
@@ -99,7 +99,7 @@ A profile holds any section of the configuration, `vars`, `env_file`, `review` o
 
 The profile is applied last, once the files are merged. Profiles declared in a parent directory are therefore available in every project below it, and the one selected wins over the project's own file too. Two files that declare the same profile have the two merged.
 
-`conclave config validate` names the profile applied, lists the others and checks that each of them loads. Every run logs its profile and records it as `profile` in `manifest.json`.
+`conclave config validate` names the profile applied, lists the others and checks that each of them loads, its `env_file` included. Every run logs its profile and records it as `profile` in `manifest.json`.
 
 ## Environment file
 

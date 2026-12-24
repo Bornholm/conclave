@@ -33,6 +33,12 @@ type CommentRequest struct {
 	// Released says the review is the previous round's, given again with
 	// the verdict the CI held back now that it has finished.
 	Released bool
+	// StartedOver says the rounds start over, for changes requested by hand
+	// after an approval.
+	StartedOver bool
+	// ByHand says the review would have approved, had changes not been
+	// requested by hand while it ran.
+	ByHand bool
 }
 
 // Comment is what a writer made of a review.
@@ -84,7 +90,7 @@ func (a *App) WriteComment(ctx context.Context, req CommentRequest) (*Comment, e
 	p, err := prompt.Comment(prompt.CommentInput{
 		AgentID: writer.ID, Worktree: workdir, PR: req.PR, Review: md.String(),
 		Verdict: review.Verdict, Round: req.Round, MaxRounds: req.MaxRounds,
-		Incremental: review.Meta.Since != nil, Released: req.Released, WithoutCI: noCI(review.CI), MaxBytes: commentBytes(cfg), KeepFrom: keepFrom(req.RequestChangesFrom),
+		Incremental: review.Meta.Since != nil, Released: req.Released, StartedOver: req.StartedOver, ByHand: req.ByHand, WithoutCI: noCI(review.CI), MaxBytes: commentBytes(cfg), KeepFrom: keepFrom(req.RequestChangesFrom),
 	})
 	if err != nil {
 		return nil, err

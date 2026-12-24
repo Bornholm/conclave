@@ -549,3 +549,23 @@ func TestLoopTellsTheWriterNoCIIsRead(t *testing.T) {
 		t.Errorf("the writer is told the CI passed: %s", prompt)
 	}
 }
+
+// TestLoopDoesNotReleaseOverChangesRequestedMeanwhile: a held approval is not
+// given once changes were requested by hand, even between the loop's decision
+// and the submission. Its review is on the pull request already.
+func TestLoopDoesNotReleaseOverChangesRequestedMeanwhile(t *testing.T) {
+	for _, nth := range []int{2, 3} {
+		a, f, _, _ := heldApproval(t)
+		f.checks[0].State = domain.CheckSuccess
+		requestByHand(f, nth)
+		l := newLoop(a, f)
+		for range 2 {
+			if err := l.pass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(f.reviews[7]) != 2 || f.reviews[7][1].Body != "Please fix." || len(l.unsent) != 0 {
+			t.Errorf("listing %d: %+v", nth, f.reviews[7])
+		}
+	}
+}

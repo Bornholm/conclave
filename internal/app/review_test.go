@@ -53,6 +53,9 @@ type fakeForge struct {
 	// each one has, for the loop. Submitted reviews are appended to it.
 	others  []domain.PullRequest
 	reviews map[int64][]domain.ForgeReview
+	// onReviews, when set, runs before the reviews of pr are listed: what
+	// happens on the forge meanwhile, or the error listing them gives.
+	onReviews func() error
 	// submitErrs fail that many submissions before one goes through.
 	submitErrs int
 

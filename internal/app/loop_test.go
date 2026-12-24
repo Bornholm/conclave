@@ -26,6 +26,11 @@ func (f *fakeForge) ListOpenPullRequests(context.Context, domain.Repository) ([]
 }
 
 func (f *fakeForge) ListReviews(_ context.Context, _ domain.Repository, n int64) ([]domain.ForgeReview, error) {
+	if n == f.pr.Number && f.onReviews != nil {
+		if err := f.onReviews(); err != nil {
+			return nil, err
+		}
+	}
 	return f.reviews[n], nil
 }
 
@@ -105,6 +110,9 @@ func TestDecideLoopReopenedByHand(t *testing.T) {
 	held := func(head string) domain.ForgeReview {
 		return mark(10, loopMark{Round: 1, Head: head, Verdict: domain.VerdictComment, Held: domain.VerdictApprove})
 	}
+	byHand := func(head string) domain.ForgeReview {
+		return mark(30, loopMark{Round: 3, Head: head, Verdict: domain.VerdictComment, ByHand: true})
+	}
 	request := hand(20, "me", "changes_requested", "h2")
 	untimed := request
 	untimed.SubmittedAt = ""
@@ -130,9 +138,13 @@ func TestDecideLoopReopenedByHand(t *testing.T) {
 		{name: "the new cycle goes on", reviews: []domain.ForgeReview{approved, request, mark(30, loopMark{Cycle: 1, Round: 1, Head: "h2", Verdict: domain.VerdictRequestChanges})}, cycle: 1, round: 2, previous: true},
 		{name: "the new cycle approved", reviews: []domain.ForgeReview{mark(30, loopMark{Cycle: 1, Round: 1, Head: "h2", Verdict: domain.VerdictApprove}), approved, request}, skip: "approved"},
 		{name: "reopened again", reviews: []domain.ForgeReview{approved, request, mark(30, loopMark{Cycle: 1, Round: 2, Head: "h2", Verdict: domain.VerdictApprove}), hand(40, "me", "changes_requested", "h2")}, cycle: 2, round: 1},
+		{name: "requested during the review", reviews: []domain.ForgeReview{request, byHand("h2")}, cycle: 1, round: 1},
+		{name: "requested during the review, no new head", reviews: []domain.ForgeReview{request, byHand("h3")}, skip: loopSkipByHand},
+		{name: "requested during the review, approved by hand since", reviews: []domain.ForgeReview{request, byHand("h2"), hand(40, "me", "approved", "h2")}, skip: "approved"},
+		{name: "requested during the review, dismissed since", reviews: []domain.ForgeReview{hand(20, "me", "dismissed", "h2"), byHand("h2")}, round: 4, previous: true},
 		{name: "rounds done without an approval", reviews: []domain.ForgeReview{mark(10, loopMark{Round: 3, Head: "h1", Verdict: domain.VerdictRequestChanges}), request}, skip: "3 rounds done"},
 	} {
-		d := decideLoop(pr, loopUser, c.reviews, 3, false)
+		d := decideLoop(pr, loopUser, c.reviews, max(3, c.round), false)
 		if d.Skip != c.skip || d.Cycle != c.cycle || d.Round != c.round || (d.Previous != nil) != c.previous || d.Release || !d.Followed {
 			t.Errorf("%s: %+v", c.name, d)
 		}
@@ -167,6 +179,108 @@ func TestLoopStartsOverAfterChangesRequestedByHand(t *testing.T) {
 	// is pushed.
 	f.pr.Head.SHA = "another"
 	pass(3, "approved again")
+}
+
+// requestByHand has the user request changes by hand when the loop lists the
+// reviews for the nth time.
+func requestByHand(f *fakeForge, nth int) {
+	calls := 0
+	f.onReviews = func() error {
+		if calls++; calls == nth {
+			f.reviews[7] = append(f.reviews[7], domain.ForgeReview{Author: loopUser, State: "changes_requested", Body: "Please fix.", CommitSHA: f.pr.Head.SHA,
+				SubmittedAt: fmt.Sprintf("2026-01-01T00:00:%02dZ", len(f.reviews[7]))})
+		}
+		return nil
+	}
+}
+
+// TestLoopDoesNotApproveOverChangesRequestedMeanwhile: changes requested by
+// hand while the review runs, while its comment is written or while it waits
+// to be submitted again. An approval given after would override them, and
+// hide them from the next passes.
+func TestLoopDoesNotApproveOverChangesRequestedMeanwhile(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// nth is the listing the request shows in: 1 decides, 2 precedes the
+		// comment, 3 the submission.
+		nth        int
+		submitErrs int
+		notice     bool
+	}{
+		{name: "during the review", nth: 2},
+		{name: "while the comment is written", nth: 3, notice: true},
+		// 4 is the listing of the next pass.
+		{name: "before the submission is tried again", nth: 4, submitErrs: 1, notice: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a, f, dir := newLoopApp(t, agentCfg(t, "r1", config.RoleReviewer, "approving"), agentCfg(t, "lead", config.RoleLead, "approving"))
+			f.submitErrs = c.submitErrs
+			requestByHand(f, c.nth)
+			l, ctx := newLoop(a, f), context.Background()
+			for range 1 + c.submitErrs {
+				if err := l.pass(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(f.reviews[7]) != 2 {
+				t.Fatalf("reviews: %+v", f.reviews[7])
+			}
+			rv := f.reviews[7][1]
+			m, ok := parseLoopMark(rv.Body)
+			if !ok || rv.State != string(domain.VerdictComment) || m.Verdict != domain.VerdictComment || !m.ByHand || strings.HasPrefix(rv.Body, byHandNotice) != c.notice {
+				t.Errorf("submitted: %+v", rv)
+			}
+			if !c.notice {
+				prompt, _ := os.ReadFile(filepath.Join(a.RunsBase, m.Run, "prompts", "comment-lead.txt"))
+				if !strings.Contains(string(prompt), "that request stands") {
+					t.Errorf("the writer is not told: %s", prompt)
+				}
+			}
+			// Left alone until a push, then taken up in a new cycle.
+			if err := l.pass(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.reviews[7]) != 2 {
+				t.Fatalf("reviewed again an unchanged head: %+v", f.reviews[7])
+			}
+			advanceHead(t, a, dir)
+			if err := l.pass(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.reviews[7]) != 3 {
+				t.Fatalf("the new head is not reviewed: %+v", f.reviews[7])
+			}
+			if m, _ := parseLoopMark(f.reviews[7][2].Body); m.Cycle != 1 || m.Round != 1 || m.Verdict != domain.VerdictApprove {
+				t.Errorf("new cycle: %+v", m)
+			}
+		})
+	}
+}
+
+// TestLoopDoesNotApproveWithoutTheReviews: an approval waits until the loop
+// can tell whether changes were requested meanwhile.
+func TestLoopDoesNotApproveWithoutTheReviews(t *testing.T) {
+	a, f, _ := newLoopApp(t, agentCfg(t, "r1", config.RoleReviewer, "approving"), agentCfg(t, "lead", config.RoleLead, "approving"))
+	calls := 0
+	f.onReviews = func() error {
+		if calls++; calls == 2 || calls == 3 {
+			return errors.New("502 Bad Gateway")
+		}
+		return nil
+	}
+	l, ctx := newLoop(a, f), context.Background()
+	if err := l.pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.reviews[7]) != 0 {
+		t.Fatalf("approved without the reviews: %+v", f.reviews[7])
+	}
+	if err := l.pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.reviews[7]) != 1 || f.reviews[7][0].State != string(domain.VerdictApprove) || runs(t, a) != 1 {
+		t.Errorf("not submitted on the next pass: %+v", f.reviews[7])
+	}
 }
 
 func TestParseLoopMark(t *testing.T) {

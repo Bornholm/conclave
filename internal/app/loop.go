@@ -58,6 +58,16 @@ type loopMark struct {
 	// as comment while the CI had not finished: the loop gives it once the
 	// CI has passed, without a new push.
 	Held domain.Verdict `json:"held,omitempty"`
+	// ByHand says the review would have approved, had its user not requested
+	// changes by hand while it was written: that request stands, and the
+	// next head starts a new cycle.
+	ByHand bool `json:"by_hand,omitempty"`
+}
+
+// approves reports whether the review approved, or would have if the CI or
+// changes requested by hand had not kept the approval back.
+func (m loopMark) approves() bool {
+	return m.Verdict == domain.VerdictApprove || m.Held == domain.VerdictApprove || m.ByHand
 }
 
 var loopMarkRe = regexp.MustCompile(`<!-- conclave-loop (\{[^\n]*?\}) -->`)
@@ -192,6 +202,9 @@ type loopDecision struct {
 	// that a forge slow to list the review back does not have it given
 	// again.
 	Releases string
+	// Seen is the reviews the pull request had when the loop decided: one
+	// submitted by hand since is not among them.
+	Seen []domain.ForgeReview
 }
 
 // decideLoop tells whether a pull request needs a review from the loop. A
@@ -229,12 +242,17 @@ func decideLoop(pr domain.PullRequest, me string, reviews []domain.ForgeReview, 
 		}
 		return loopDecision{Round: 1}
 	}
-	if last.Verdict == domain.VerdictApprove || last.Held == domain.VerdictApprove {
-		if rv := changesRequestedByHand(me, reviews, lastAt); rv != nil {
+	if last.approves() {
+		// The request a ByHand mark tells of came before the mark.
+		rv := decisionByHand(me, reviews, func(rv domain.ForgeReview) bool { return last.ByHand || laterReview(rv.SubmittedAt, lastAt) })
+		switch {
+		case rv != nil && rv.State == reviewChangesRequested:
 			if pr.Head.SHA == rv.CommitSHA || pr.Head.SHA == last.Head {
 				return loopDecision{Skip: loopSkipByHand, Followed: true}
 			}
 			return loopDecision{Round: 1, Cycle: last.Cycle + 1, Followed: true}
+		case rv != nil && last.ByHand:
+			return loopDecision{Skip: "approved", Followed: true}
 		}
 	}
 	switch {
@@ -252,31 +270,38 @@ func decideLoop(pr domain.PullRequest, me string, reviews []domain.ForgeReview, 
 	return loopDecision{Round: last.Round + 1, Cycle: last.Cycle, Previous: last, PreviousAt: lastAt, Followed: true}
 }
 
-// changesRequestedByHand returns the review by which me requested changes by
-// hand after the given time, nil when there is none or when a later review by
-// hand approved. A plain comment decides nothing, and neither does a review
-// whose time, or the given one, does not parse: the approval then stands.
-func changesRequestedByHand(me string, reviews []domain.ForgeReview, after string) *domain.ForgeReview {
-	latest, err := time.Parse(time.RFC3339, after)
-	if err != nil {
-		return nil
-	}
+// The review decisions of domain.ForgeReview.State the loop reads.
+const (
+	reviewApproved         = "approved"
+	reviewChangesRequested = "changes_requested"
+)
+
+// decisionByHand returns the last review by which me approved or requested
+// changes by hand, among those keep retains, nil when there is none. A plain
+// comment decides nothing. The submission times tell which is the last, and
+// the forge's order when they cannot.
+func decisionByHand(me string, reviews []domain.ForgeReview, keep func(domain.ForgeReview) bool) *domain.ForgeReview {
 	var last *domain.ForgeReview
 	for i, rv := range reviews {
-		if !strings.EqualFold(rv.Author, me) || rv.State != "approved" && rv.State != "changes_requested" {
+		if !strings.EqualFold(rv.Author, me) || rv.State != reviewApproved && rv.State != reviewChangesRequested {
 			continue
 		}
-		if _, ok := parseLoopMark(rv.Body); ok {
+		if _, ok := parseLoopMark(rv.Body); ok || !keep(rv) {
 			continue
 		}
-		if at, err := time.Parse(time.RFC3339, rv.SubmittedAt); err == nil && at.After(latest) {
-			last, latest = &reviews[i], at
+		if last == nil || !laterReview(last.SubmittedAt, rv.SubmittedAt) {
+			last = &reviews[i]
 		}
-	}
-	if last == nil || last.State != "changes_requested" {
-		return nil
 	}
 	return last
+}
+
+// laterReview reports whether a submission time is after another. One that
+// does not parse is not: an approval then stands.
+func laterReview(at, other string) bool {
+	t, err := time.Parse(time.RFC3339, at)
+	o, otherErr := time.Parse(time.RFC3339, other)
+	return err == nil && otherErr == nil && t.After(o)
 }
 
 // sameRoundLater reports whether a mark comes after another of the same
@@ -316,6 +341,10 @@ type loopSubmission struct {
 	// releases is the run whose held verdict the review gives, which is
 	// told once it is submitted.
 	releases string
+	// release says the review is the held one given again, not a new one.
+	release bool
+	// seen is the reviews the pull request had before the review ran.
+	seen []domain.ForgeReview
 }
 
 // Loop reviews the open pull requests waiting for a review, and follows
@@ -453,6 +482,7 @@ func (l *loop) pass(ctx context.Context) error {
 			}
 		}
 		d := decideLoop(pr, l.me, reviews, l.app.Config.Loop.MaxRounds, l.include[pr.Number])
+		d.Seen = reviews
 		// A pull request left alone is not waiting for its CI: a head the
 		// loop already reviewed would otherwise keep its wait for as long
 		// as it stays open.
@@ -699,11 +729,11 @@ func (l *loop) release(ctx context.Context, pr domain.PullRequest, d loopDecisio
 		// would outrank on the next pass.
 		round := max(d.Round, min(d.Round+1, cfg.Loop.MaxRounds))
 		log.Warn("previous round not usable, the agents give the verdict the CI held", "number", pr.Number, "run", d.Previous.Run, "round", round, "error", err)
-		return true, l.review(ctx, pr, loopDecision{Round: round, Cycle: d.Cycle, Followed: true, Releases: d.Previous.Run}, ci)
+		return true, l.review(ctx, pr, loopDecision{Round: round, Cycle: d.Cycle, Followed: true, Releases: d.Previous.Run, Seen: d.Seen}, ci)
 	}
 	if state == domain.CheckFailure && d.Round < cfg.Loop.MaxRounds {
 		log.Info("CI failed on a head whose approval was held, a new round looks for the cause", "number", pr.Number, "checks", checkNames(ci.Blocking(domain.CheckFailure)))
-		return true, l.review(ctx, pr, loopDecision{Round: d.Round + 1, Cycle: d.Cycle, Previous: d.Previous, PreviousAt: d.PreviousAt, Followed: true, Releases: d.Previous.Run}, ci)
+		return true, l.review(ctx, pr, loopDecision{Round: d.Round + 1, Cycle: d.Cycle, Previous: d.Previous, PreviousAt: d.PreviousAt, Followed: true, Releases: d.Previous.Run, Seen: d.Seen}, ci)
 	}
 	// A failure to write the release is this clone's, not the previous
 	// round's: it is tried again on every pass, costing no agent, rather
@@ -789,8 +819,32 @@ func (l *loop) publish(ctx context.Context, pr domain.PullRequest, d loopDecisio
 	log := a.logger()
 	from := domain.Severity(cfg.Loop.RequestChangesFrom)
 	review := res.Review
+	mark := loopMark{Cycle: d.Cycle, Round: d.Round, Head: review.Meta.HeadSHA, Run: review.Meta.RunID, Verdict: review.Verdict, Held: review.HeldByCI}
+	// Asked before the comment is written, for it not to announce an approval
+	// the user has ruled out meanwhile. submit asks again, and is the one
+	// that cannot do without the answer.
+	if mark.approves() {
+		byHand, err := l.requestedByHand(ctx, pr.Number, d.Seen)
+		if err != nil {
+			log.Warn("reviews not listed, changes requested by hand are looked for on submission", "number", pr.Number, "error", err)
+		}
+		if byHand {
+			if d.Release {
+				l.dropRelease(pr.Number, mark)
+				return nil
+			}
+			log.Info(byHandLog, "number", pr.Number, "round", d.Round, "run", mark.Run)
+			mark = mark.takenBack()
+			// The run keeps the verdict of its agents.
+			taken, takenRes := *review, *res
+			taken.Verdict, taken.HeldByCI = mark.Verdict, ""
+			takenRes.Review = &taken
+			review, res = &taken, &takenRes
+		}
+	}
+	startedOver := d.Cycle > 0 && d.Round == 1
 	body := ""
-	comment, err := a.WriteComment(ctx, CommentRequest{Result: res, PR: &pr, Round: d.Round, MaxRounds: cfg.Loop.MaxRounds, RequestChangesFrom: from, Released: d.Release})
+	comment, err := a.WriteComment(ctx, CommentRequest{Result: res, PR: &pr, Round: d.Round, MaxRounds: cfg.Loop.MaxRounds, RequestChangesFrom: from, Released: d.Release, StartedOver: startedOver, ByHand: mark.ByHand})
 	if err != nil {
 		if ctx.Err() != nil {
 			return err
@@ -804,7 +858,7 @@ func (l *loop) publish(ctx context.Context, pr domain.PullRequest, d loopDecisio
 		}
 		// The whole review is the longest body the loop submits: capped like
 		// the writer's, or the forge refuses it.
-		notice := roundNotice(d.Round, cfg.Loop.MaxRounds, review.Verdict)
+		notice := roundNotice(d.Round, cfg.Loop.MaxRounds, review.Verdict, mark.ByHand)
 		switch {
 		case d.Release && review.Verdict == domain.VerdictApprove && noCI(review.CI):
 			notice = "No CI is read on this head any more: the approval the previous comment held back is given. " + notice
@@ -813,6 +867,12 @@ func (l *loop) publish(ctx context.Context, pr domain.PullRequest, d loopDecisio
 		case d.Release:
 			notice = "The CI has finished since the previous comment, which published this review while it ran, and it failed: changes are requested. " + notice
 		}
+		if startedOver {
+			notice = "Changes were requested by hand after an earlier approval: the automatic reviews start over. " + notice
+		}
+		if mark.ByHand {
+			notice = byHandNotice + " " + notice
+		}
 		body = agent.TruncateField(notice+"\n\n"+md.String(), commentBytes(cfg))
 	} else {
 		for _, w := range comment.Warnings {
@@ -820,21 +880,17 @@ func (l *loop) publish(ctx context.Context, pr domain.PullRequest, d loopDecisio
 		}
 		body = comment.Body
 	}
-	mark := loopMark{Cycle: d.Cycle, Round: d.Round, Head: review.Meta.HeadSHA, Run: review.Meta.RunID, Verdict: review.Verdict, Held: review.HeldByCI}
-	// The comment was cut to leave the mark its room: the body the forge
-	// receives is the one that was checked.
-	body += "\n\n" + mark.String() + "\n"
 	if l.req.DryRun {
 		out := l.req.Out
 		if out == nil {
 			out = os.Stdout
 		}
-		_, err := fmt.Fprintf(out, "<!-- pull request #%d, round %d, verdict %s, not submitted -->\n%s\n", pr.Number, d.Round, review.Verdict, body)
+		_, err := fmt.Fprintf(out, "<!-- pull request #%d, round %d, verdict %s, not submitted -->\n%s\n", pr.Number, d.Round, review.Verdict, mark.sign(body))
 		return err
 	}
-	u := loopSubmission{mark: mark, body: body, attempts: 1}
+	u := loopSubmission{mark: mark, body: body, attempts: 1, seen: d.Seen}
 	if d.Release {
-		u.releases = d.Previous.Run
+		u.release, u.releases = true, d.Previous.Run
 	}
 	if d.Releases != "" {
 		u.releases = d.Releases
@@ -847,16 +903,70 @@ func (l *loop) publish(ctx context.Context, pr domain.PullRequest, d loopDecisio
 	return nil
 }
 
-// submit submits a review the loop wrote.
+// byHandLog says why a review that approved is submitted as a comment.
+const byHandLog = "changes were requested by hand while the review ran, its approval is not given"
+
+// byHandNotice tells the author the same, in a comment written before.
+const byHandNotice = "Changes were requested by hand while this review was written: that request stands, and this review does not approve the pull request, whatever it says below."
+
+// takenBack is the mark of a review that would have approved, submitted as a
+// comment because changes were requested by hand meanwhile.
+func (m loopMark) takenBack() loopMark {
+	m.Verdict, m.Held, m.ByHand = domain.VerdictComment, "", true
+	return m
+}
+
+// sign adds the mark to a comment, which was cut to leave it its room: the
+// body the forge receives is the one that was checked.
+func (m loopMark) sign(body string) string { return body + "\n\n" + m.String() + "\n" }
+
+// requestedByHand reports whether the user requested changes by hand since
+// the given reviews were listed. The list tells, not the clock: the forge's
+// is not this machine's.
+func (l *loop) requestedByHand(ctx context.Context, number int64, seen []domain.ForgeReview) (bool, error) {
+	reviews, err := l.reviewer.ListReviews(ctx, l.repo, number)
+	if err != nil {
+		return false, err
+	}
+	rv := decisionByHand(l.me, reviews, func(rv domain.ForgeReview) bool { return !slices.Contains(seen, rv) })
+	return rv != nil && rv.State == reviewChangesRequested, nil
+}
+
+// dropRelease leaves a held approval ungiven: its review is on the pull
+// request already, and the request made by hand after it reopens the rounds.
+func (l *loop) dropRelease(number int64, mark loopMark) {
+	l.app.logger().Info("changes were requested by hand, the held approval is not given", "number", number, "round", mark.Round, "run", mark.Run)
+}
+
+// submit submits a review the loop wrote. An approval is submitted as a
+// comment when its user requested changes by hand since the review started:
+// given after that request, it would override it, and hide it from the next
+// passes.
 func (l *loop) submit(ctx context.Context, number int64, u loopSubmission) error {
-	if err := l.reviewer.SubmitReview(ctx, l.repo, number, u.mark.Head, u.mark.Verdict, u.body); err != nil {
+	if u.mark.approves() && !u.mark.ByHand {
+		byHand, err := l.requestedByHand(ctx, number, u.seen)
+		if err != nil {
+			return fmt.Errorf("list reviews before an approval: %w", err)
+		}
+		if byHand {
+			if u.release {
+				l.dropRelease(number, u.mark)
+				return nil
+			}
+			l.app.logger().Info(byHandLog, "number", number, "round", u.mark.Round, "run", u.mark.Run)
+			u.mark = u.mark.takenBack()
+			u.body = agent.TruncateField(byHandNotice+"\n\n"+u.body, commentBytes(l.app.Config))
+		}
+	}
+	body := u.mark.sign(u.body)
+	if err := l.reviewer.SubmitReview(ctx, l.repo, number, u.mark.Head, u.mark.Verdict, body); err != nil {
 		return fmt.Errorf("submit review: %w", err)
 	}
 	// The mark is on the forge: the loop follows the pull request by it.
 	delete(l.include, number)
 	// The run keeps what the author reads, once it is theirs to read.
 	if store, err := artifact.Open(l.runsBase, u.mark.Run); err == nil {
-		_ = store.Write("final", "comment.md", []byte(u.body))
+		_ = store.Write("final", "comment.md", []byte(body))
 	}
 	if u.releases != "" && runIDRe.MatchString(u.releases) {
 		path := l.releasedPath(u.releases)
@@ -888,10 +998,11 @@ func authorView(review *domain.ConsolidatedReview) *domain.ConsolidatedReview {
 }
 
 // roundNotice is what the writer is asked to tell the author about the
-// round, for a review published without it.
-func roundNotice(round, maxRounds int, verdict domain.Verdict) string {
+// round, for a review published without it. No round is the last one when
+// changes were requested by hand meanwhile: the next head starts them over.
+func roundNotice(round, maxRounds int, verdict domain.Verdict, byHand bool) string {
 	notice := fmt.Sprintf("Automatic review %d of at most %d.", round, maxRounds)
-	if round >= maxRounds && verdict != domain.VerdictApprove {
+	if round >= maxRounds && verdict != domain.VerdictApprove && !byHand {
 		notice += " It is the last one: no further automatic review will follow, a maintainer takes it from here."
 	}
 	return notice

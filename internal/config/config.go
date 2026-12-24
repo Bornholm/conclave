@@ -54,6 +54,17 @@ type Config struct {
 	Output  OutputConfig  `yaml:"output"`
 	Agents  []AgentConfig `yaml:"agents"`
 
+	// Vars are the values ${vars.name} stands for in the other fields, and
+	// Profiles the fragments of configuration to choose from. Load resolves
+	// both: they are empty in the configuration it returns.
+	Vars     map[string]string  `yaml:"vars"`
+	Profiles map[string]Profile `yaml:"profiles"`
+	// Profile names the profile applied when nothing else selects one. In
+	// the configuration Load returns, it is the one that was applied.
+	Profile string `yaml:"profile"`
+	// ProfileNames are the profiles declared, sorted.
+	ProfileNames []string `yaml:"-"`
+
 	// Sources are the files this configuration was merged from, the
 	// farthest ancestor first and the file loaded last.
 	Sources []string `yaml:"-"`

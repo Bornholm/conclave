@@ -39,36 +39,11 @@ type EnvReport struct {
 // be read or does not parse it is ignored and Env.Ignored says why. A file env_file names,
 // other than .env, must exist and parse.
 func (c *Config) LoadEnv() error {
-	name := c.EnvFile
-	if name == "" {
-		name = DefaultEnvFile
-	}
-	abs, err := filepath.Abs(name)
+	report, vars, err := c.readEnv()
 	if err != nil {
-		return fmt.Errorf("env_file %q: %w", name, err)
+		return err
 	}
-	def, err := filepath.Abs(DefaultEnvFile)
-	if err != nil {
-		return fmt.Errorf("env_file %q: %w", DefaultEnvFile, err)
-	}
-	optional := abs == def
-	data, err := os.ReadFile(abs)
-	if errors.Is(err, fs.ErrNotExist) && optional {
-		return nil
-	}
-	report := EnvReport{File: abs}
-	var vars []EnvVar
-	if err == nil {
-		vars, err = ParseEnv(data)
-	}
-	if err != nil {
-		if !optional {
-			return fmt.Errorf("env_file %s: %w", abs, err)
-		}
-		report.Ignored = err
-		c.Env = report
-		return nil
-	}
+	abs := report.File
 	for _, v := range vars {
 		// Windows names are case-insensitive: git_dir is GIT_DIR there.
 		if upper := strings.ToUpper(v.Key); IsProtectedEnv(upper) || strings.HasPrefix(upper, "GIT_") {
@@ -88,6 +63,43 @@ func (c *Config) LoadEnv() error {
 	}
 	c.Env = report
 	return nil
+}
+
+// CheckEnv reports the error LoadEnv would stop on, without setting anything.
+func (c *Config) CheckEnv() error {
+	_, _, err := c.readEnv()
+	return err
+}
+
+// readEnv reads the env file and returns its variables, with a report that
+// names it and, for the default one, says why it was ignored. The report is
+// empty when there is no file.
+func (c *Config) readEnv() (EnvReport, []EnvVar, error) {
+	name := c.EnvFile
+	if name == "" {
+		name = DefaultEnvFile
+	}
+	abs, err := filepath.Abs(name)
+	if err != nil {
+		return EnvReport{}, nil, fmt.Errorf("env_file %q: %w", name, err)
+	}
+	def, err := filepath.Abs(DefaultEnvFile)
+	if err != nil {
+		return EnvReport{}, nil, fmt.Errorf("env_file %q: %w", DefaultEnvFile, err)
+	}
+	optional := abs == def
+	data, err := os.ReadFile(abs)
+	if errors.Is(err, fs.ErrNotExist) && optional {
+		return EnvReport{}, nil, nil
+	}
+	var vars []EnvVar
+	if err == nil {
+		vars, err = ParseEnv(data)
+	}
+	if err != nil && !optional {
+		return EnvReport{}, nil, fmt.Errorf("env_file %s: %w", abs, err)
+	}
+	return EnvReport{File: abs, Ignored: err}, vars, nil
 }
 
 // EnvVar is one KEY=VALUE line of an env file.

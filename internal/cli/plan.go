@@ -16,6 +16,7 @@ import (
 func runPlan(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("plan", stderr)
 	configPath := fs.String("config", config.DefaultFileName, "configuration file")
+	profile := profileFlag(fs)
 	format := fs.String("format", "", "output format: markdown or json (default: configuration)")
 	rev := fs.String("rev", "HEAD", "revision the agents plan against")
 	keep := fs.Bool("keep-worktrees", false, "keep the temporary worktrees after the run")
@@ -32,7 +33,7 @@ func runPlan(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		return fmt.Errorf("invalid issue number %q", positional[0])
 	}
 
-	cfg, err := loadConfig(*configPath)
+	cfg, err := loadConfig(*configPath, *profile)
 	if err != nil {
 		return err
 	}

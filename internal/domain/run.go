@@ -43,6 +43,8 @@ type RunManifest struct {
 	// from, the farthest inherited one first: an inherited file can declare
 	// the agents that ran.
 	ConfigSources []string `json:"config_sources,omitempty"`
+	// Profile is the configuration profile the run was made with.
+	Profile string `json:"profile,omitempty"`
 
 	Agents []AgentExecution `json:"agents"`
 }

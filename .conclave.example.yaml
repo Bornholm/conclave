@@ -8,6 +8,20 @@ version: 1
 # already holds wins; one set but blank does not.
 # env_file: .env
 
+# Variables, used as ${vars.name} in the text values below, and profiles: each
+# one is a fragment of configuration merged over the rest when it is selected,
+# by --profile, else CONCLAVE_PROFILE, else `profile`. See
+# docs/configuration.md.
+# profile: anthropic
+# vars:
+#   provider: anthropic/
+# profiles:
+#   anthropic: {}
+#   openrouter:
+#     vars: {provider: openrouter/anthropic/}
+#     agents:
+#       - {id: claude, disabled: true}
+
 forge:
   provider: github          # github | gitea | redmine
   remote: origin            # git remote naming the repository holding the pull

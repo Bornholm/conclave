@@ -18,8 +18,13 @@ import (
 // files of the directories above it, then defaults and validates the result.
 // The farthest ancestor is merged first and the file at path last, so the
 // nearest file wins; a file with "inherits: false" is the farthest one read. See
-// merge for how two files combine.
-func Load(path string) (*Config, error) {
+// merge for how two files combine. The profile applied is the one the
+// configuration names with its profile key, if any.
+func Load(path string) (*Config, error) { return LoadProfile(path, "") }
+
+// LoadProfile is Load with the profile named merged over the files, whatever
+// their profile key says. An empty name leaves the choice to that key.
+func LoadProfile(path, profile string) (*Config, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("configuration %q: %w", path, err)
@@ -51,27 +56,36 @@ func Load(path string) (*Config, error) {
 	}
 	merged := chain[len(chain)-1]
 	for i := len(chain) - 2; i >= 0; i-- {
-		merge(merged, chain[i], "")
+		merge(merged, chain[i])
 	}
 	// inherits says where the search stops, for one file: it is not part of
 	// the configuration they make together.
-	if i := mappingIndex(merged, "inherits"); i >= 0 {
-		merged.Content = append(merged.Content[:i], merged.Content[i+2:]...)
+	takeKey(merged, "inherits")
+	// From here the sources read the farthest first, as everywhere else.
+	slices.Reverse(sources)
+	fail := func(err error) error {
+		if len(sources) > 1 {
+			return fmt.Errorf("configuration %q, merged with %s: %w", path, strings.Join(sources[:len(sources)-1], ", "), err)
+		}
+		return fmt.Errorf("configuration %q: %w", path, err)
+	}
+	applied, declared, err := resolveProfile(merged, profile)
+	if err != nil {
+		return nil, fail(err)
 	}
 	data, err := yaml.Marshal(merged)
 	if err != nil {
-		return nil, fmt.Errorf("configuration %q: %w", path, err)
+		return nil, fail(err)
 	}
-	// From here the sources read the farthest first, as everywhere else.
-	slices.Reverse(sources)
 	cfg, err := Decode(bytes.NewReader(data))
 	if err != nil {
-		if len(sources) > 1 {
-			return nil, fmt.Errorf("configuration %q, merged with %s: %w", path, strings.Join(sources[:len(sources)-1], ", "), err)
+		if applied != "" {
+			err = fmt.Errorf("profile %q: %w", applied, err)
 		}
-		return nil, fmt.Errorf("configuration %q: %w", path, err)
+		return nil, fail(err)
 	}
 	cfg.Sources = sources
+	cfg.Profile, cfg.ProfileNames = applied, declared
 	return cfg, nil
 }
 
@@ -126,15 +140,11 @@ func readFile(path string, inherited bool) (*yaml.Node, bool, bool, error) {
 	if cfg.Version != 0 && cfg.Version != CurrentVersion {
 		return nil, false, false, fmt.Errorf("version: must be %d, got %d", CurrentVersion, cfg.Version)
 	}
-	// Agents merge by id: two with the same id in one file would be folded
-	// into one by the merge, where the merged validation can no longer see
-	// them.
-	ids := map[string]bool{}
-	for _, a := range cfg.Agents {
-		if a.ID != "" && ids[a.ID] {
-			return nil, false, false, fmt.Errorf("agents[%s].id: duplicate", a.ID)
-		}
-		ids[a.ID] = true
+	if err := checkDuplicateIDs(cfg.Agents); err != nil {
+		return nil, false, false, err
+	}
+	if err := checkProfiles(&cfg); err != nil {
+		return nil, false, false, err
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -151,7 +161,9 @@ func readFile(path string, inherited bool) (*yaml.Node, bool, bool, error) {
 // expandAliases replaces every alias under n by a copy of the node it points
 // to, so that the tree no longer depends on where its anchors are. A
 // recursive anchor never gets here: no field of Config can hold itself, so
-// the typed decode before it refuses one.
+// the typed decode before it refuses one. The merge keys (<<) are replaced by
+// the fields they bring: left as they are, those would yield to the fields of
+// the document they are merged over instead of winning over them.
 func expandAliases(n *yaml.Node) *yaml.Node {
 	if n.Kind == yaml.AliasNode {
 		n = expandAliases(n.Alias)
@@ -162,25 +174,56 @@ func expandAliases(n *yaml.Node) *yaml.Node {
 	for i, child := range n.Content {
 		c.Content[i] = expandAliases(child)
 	}
+	flattenMergeKeys(&c)
 	return &c
+}
+
+// flattenMergeKeys replaces the merge keys of a mapping whose aliases are
+// expanded by the fields they bring. As YAML has it, the mapping's own fields
+// win over them, and the first of several merged mappings wins over the next.
+func flattenMergeKeys(n *yaml.Node) {
+	if n.Kind != yaml.MappingNode {
+		return
+	}
+	var own, brought []*yaml.Node
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key, value := n.Content[i], n.Content[i+1]
+		if key.Tag != "!!merge" {
+			own = append(own, key, value)
+			continue
+		}
+		if value.Kind == yaml.SequenceNode {
+			for _, m := range value.Content {
+				brought = append(brought, m.Content...)
+			}
+			continue
+		}
+		brought = append(brought, value.Content...)
+	}
+	n.Content = own
+	for i := 0; i+1 < len(brought); i += 2 {
+		if mappingIndex(n, brought[i].Value) < 0 {
+			n.Content = append(n.Content, brought[i], brought[i+1])
+		}
+	}
 }
 
 // merge merges src over dst, in place. A mapping merges key by key, so a file
 // sets only the fields it names; anything else, a list included, replaces
-// what dst had. The one exception is the agents list, merged by id: an agent
-// whose id dst already has is merged over it, a new one is added after.
-func merge(dst, src *yaml.Node, path string) {
+// what dst had. The one exception is the agents list, the document's or a
+// profile's, merged by id: an agent whose id dst already has is merged over
+// it, a new one is added after. No other list goes by that name.
+func merge(dst, src *yaml.Node) {
 	for i := 0; i+1 < len(src.Content); i += 2 {
 		key, value := src.Content[i], src.Content[i+1]
-		name := path + key.Value
 		j := mappingIndex(dst, key.Value)
 		switch {
 		case j < 0:
 			dst.Content = append(dst.Content, key, value)
-		case name == "agents" && dst.Content[j+1].Kind == yaml.SequenceNode && value.Kind == yaml.SequenceNode:
+		case key.Value == "agents" && dst.Content[j+1].Kind == yaml.SequenceNode && value.Kind == yaml.SequenceNode:
 			mergeAgents(dst.Content[j+1], value)
 		case dst.Content[j+1].Kind == yaml.MappingNode && value.Kind == yaml.MappingNode:
-			merge(dst.Content[j+1], value, name+".")
+			merge(dst.Content[j+1], value)
 		default:
 			dst.Content[j+1] = value
 		}
@@ -205,7 +248,7 @@ func mergeAgents(dst, src *yaml.Node) {
 			}
 			continue
 		}
-		merge(dst.Content[k], agent, "agents[].")
+		merge(dst.Content[k], agent)
 	}
 }
 
@@ -230,6 +273,8 @@ func mappingIndex(n *yaml.Node, key string) int {
 
 // Decode parses a YAML document, applies defaults and validates it.
 // Unknown fields are rejected so that typos are caught early.
+// The profiles and the variables are left as they are: Load resolves them on
+// the merged document, before decoding it.
 func Decode(r io.Reader) (*Config, error) {
 	var cfg Config
 	dec := yaml.NewDecoder(r)

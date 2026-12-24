@@ -35,10 +35,11 @@ func runConfig(ctx context.Context, args []string, stdout, stderr io.Writer) err
 func runConfigValidate(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("config validate", stderr)
 	configPath := fs.String("config", config.DefaultFileName, "configuration file")
+	profile := profileFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfg, err := loadConfig(*configPath)
+	cfg, err := loadConfig(*configPath, *profile)
 	if err != nil {
 		fmt.Fprintf(stdout, "✗ %v\n", err)
 		return errors.New("configuration invalid")
@@ -49,6 +50,7 @@ func runConfigValidate(ctx context.Context, args []string, stdout, stderr io.Wri
 	for _, src := range cfg.Inherited() {
 		fmt.Fprintf(stdout, "✓ inherits %s\n", src)
 	}
+	printProfile(stdout, cfg)
 	printEnv(stdout, cfg.Env)
 	for _, w := range config.Warnings(cfg) {
 		fmt.Fprintf(stdout, "! %s\n", w)
@@ -57,6 +59,22 @@ func runConfigValidate(ctx context.Context, args []string, stdout, stderr io.Wri
 	fail := func(format string, a ...any) {
 		failed = true
 		fmt.Fprintf(stdout, "✗ "+format+"\n", a...)
+	}
+
+	// The other profiles are checked too: a profile is switched to when a
+	// provider gives out, which is no time to find out it does not load.
+	for _, name := range cfg.ProfileNames {
+		if name == cfg.Profile {
+			continue
+		}
+		other, err := config.LoadProfile(*configPath, name)
+		if err != nil {
+			fail("%v", err)
+			continue
+		}
+		if err := other.CheckEnv(); err != nil {
+			fail("profile %q: %v", name, err)
+		}
 	}
 
 	git, err := gitrepo.Open(ctx, ".")

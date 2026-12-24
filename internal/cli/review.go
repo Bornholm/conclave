@@ -16,6 +16,7 @@ import (
 func runReview(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("review", stderr)
 	configPath := fs.String("config", config.DefaultFileName, "configuration file")
+	profile := profileFlag(fs)
 	format := fs.String("format", "", "output format: markdown or json (default: configuration)")
 	keep := fs.Bool("keep-worktrees", false, "keep the temporary worktrees after the run")
 	verbose := fs.Bool("verbose", false, "verbose logging on stderr")
@@ -46,7 +47,7 @@ func runReview(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	if *responses != "" && *since == "" {
 		return errors.New("--responses answers a previous review: it needs --since")
 	}
-	cfg, err := loadConfig(*configPath)
+	cfg, err := loadConfig(*configPath, *profile)
 	if err != nil {
 		return err
 	}

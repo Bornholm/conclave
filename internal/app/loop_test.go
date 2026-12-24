@@ -132,6 +132,7 @@ func TestDecideLoopReopenedByHand(t *testing.T) {
 		{name: "commented by hand since", reviews: []domain.ForgeReview{approved, request, hand(30, "me", "commented", "h3")}, cycle: 1, round: 1},
 		{name: "only commented by hand", reviews: []domain.ForgeReview{approved, hand(20, "me", "commented", "h2")}, skip: "approved"},
 		{name: "requested by someone else", reviews: []domain.ForgeReview{approved, hand(20, "bob", "changes_requested", "h2")}, skip: "approved"},
+		{name: "requested in the second of the approval", reviews: []domain.ForgeReview{approved, hand(10, "me", "changes_requested", "h2")}, cycle: 1, round: 1},
 		{name: "no time to compare", reviews: []domain.ForgeReview{approved, untimed}, skip: "approved"},
 		{name: "held approval, same head", reviews: []domain.ForgeReview{held("h3"), hand(20, "me", "changes_requested", "h3")}, skip: loopSkipByHand},
 		{name: "held approval, new head", reviews: []domain.ForgeReview{held("h1"), request}, cycle: 1, round: 1},
@@ -263,17 +264,22 @@ func TestLoopDoesNotApproveWithoutTheReviews(t *testing.T) {
 	a, f, _ := newLoopApp(t, agentCfg(t, "r1", config.RoleReviewer, "approving"), agentCfg(t, "lead", config.RoleLead, "approving"))
 	calls := 0
 	f.onReviews = func() error {
-		if calls++; calls == 2 || calls == 3 {
+		// The first pass decides, then fails before the comment and before
+		// the submission. The next ones decide, then fail again, more times
+		// than the refusals the loop puts up with.
+		if calls++; calls == 2 || calls == 3 || calls > 3 && calls <= 3+2*loopMaxFailures && calls%2 == 1 {
 			return errors.New("502 Bad Gateway")
 		}
 		return nil
 	}
 	l, ctx := newLoop(a, f), context.Background()
-	if err := l.pass(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.reviews[7]) != 0 {
-		t.Fatalf("approved without the reviews: %+v", f.reviews[7])
+	for range 1 + loopMaxFailures {
+		if err := l.pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.reviews[7]) != 0 || len(l.unsent) != 1 || len(l.failures) != 0 {
+			t.Fatalf("approved without the reviews, or given up: %+v, failures %+v", f.reviews[7], l.failures)
+		}
 	}
 	if err := l.pass(ctx); err != nil {
 		t.Fatal(err)

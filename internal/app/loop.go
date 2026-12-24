@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -244,7 +245,7 @@ func decideLoop(pr domain.PullRequest, me string, reviews []domain.ForgeReview, 
 	}
 	if last.approves() {
 		// The request a ByHand mark tells of came before the mark.
-		rv := decisionByHand(me, reviews, func(rv domain.ForgeReview) bool { return last.ByHand || laterReview(rv.SubmittedAt, lastAt) })
+		rv := decisionByHand(me, reviews, func(rv domain.ForgeReview) bool { return last.ByHand || sinceReview(rv.SubmittedAt, lastAt) })
 		switch {
 		case rv != nil && rv.State == reviewChangesRequested:
 			if pr.Head.SHA == rv.CommitSHA || pr.Head.SHA == last.Head {
@@ -296,8 +297,18 @@ func decisionByHand(me string, reviews []domain.ForgeReview, keep func(domain.Fo
 	return last
 }
 
-// laterReview reports whether a submission time is after another. One that
+// sinceReview reports whether a submission time is not before another. The
+// forge counts in seconds: changes requested in the second of an approval are
+// taken for later, for the approval not to hide them for good. A time that
 // does not parse is not: an approval then stands.
+func sinceReview(at, other string) bool {
+	t, err := time.Parse(time.RFC3339, at)
+	o, otherErr := time.Parse(time.RFC3339, other)
+	return err == nil && otherErr == nil && !t.Before(o)
+}
+
+// laterReview reports whether a submission time is after another, false when
+// one does not parse.
 func laterReview(at, other string) bool {
 	t, err := time.Parse(time.RFC3339, at)
 	o, otherErr := time.Parse(time.RFC3339, other)
@@ -532,6 +543,9 @@ func (l *loop) pass(ctx context.Context) error {
 			}
 			err = l.review(ctx, pr, d, ci)
 		}
+		if errors.Is(err, errReleaseDropped) {
+			continue
+		}
 		reviewed++
 		if err != nil {
 			if ctx.Err() != nil {
@@ -648,7 +662,16 @@ func (l *loop) retrySubmission(ctx context.Context, pr domain.PullRequest, revie
 			return false, false
 		}
 	}
-	if err := l.submit(ctx, pr.Number, u); err != nil {
+	err := l.submit(ctx, pr.Number, u)
+	switch {
+	case errors.Is(err, errReleaseDropped):
+		return true, false
+	case errors.Is(err, errReviewsNotListed):
+		// Nothing was refused: the review waits, however long that lasts.
+		l.unsent[pr.Number] = u
+		log.Warn("review not submitted, it is tried again on the next pass", "number", pr.Number, "round", u.mark.Round, "error", err)
+		return true, false
+	case err != nil:
 		u.attempts++
 		if u.attempts >= loopMaxFailures {
 			// Reviewing the head again would only end in the same refusal.
@@ -830,8 +853,7 @@ func (l *loop) publish(ctx context.Context, pr domain.PullRequest, d loopDecisio
 		}
 		if byHand {
 			if d.Release {
-				l.dropRelease(pr.Number, mark)
-				return nil
+				return l.dropRelease(pr.Number, mark)
 			}
 			log.Info(byHandLog, "number", pr.Number, "round", d.Round, "run", mark.Run)
 			mark = mark.takenBack()
@@ -896,6 +918,12 @@ func (l *loop) publish(ctx context.Context, pr domain.PullRequest, d loopDecisio
 		u.releases = d.Releases
 	}
 	if err := l.submit(ctx, pr.Number, u); err != nil {
+		if errors.Is(err, errReleaseDropped) {
+			return err
+		}
+		if errors.Is(err, errReviewsNotListed) {
+			u.attempts = 0
+		}
 		// The review is done: only the submission is tried again.
 		l.unsent[pr.Number] = u
 		log.Warn("review not submitted, it is tried again on the next pass", "number", pr.Number, "round", d.Round, "run", res.RunDir, "error", err)
@@ -934,9 +962,20 @@ func (l *loop) requestedByHand(ctx context.Context, number int64, seen []domain.
 
 // dropRelease leaves a held approval ungiven: its review is on the pull
 // request already, and the request made by hand after it reopens the rounds.
-func (l *loop) dropRelease(number int64, mark loopMark) {
+func (l *loop) dropRelease(number int64, mark loopMark) error {
 	l.app.logger().Info("changes were requested by hand, the held approval is not given", "number", number, "round", mark.Round, "run", mark.Run)
+	return errReleaseDropped
 }
+
+var (
+	// errReleaseDropped says a held approval was left ungiven: nothing was
+	// submitted, and nothing failed.
+	errReleaseDropped = errors.New("held approval not given")
+	// errReviewsNotListed says an approval was not submitted because the loop
+	// could not tell whether changes were requested meanwhile. The forge
+	// refused nothing, so it does not count as an attempt.
+	errReviewsNotListed = errors.New("reviews not listed before an approval")
+)
 
 // submit submits a review the loop wrote. An approval is submitted as a
 // comment when its user requested changes by hand since the review started:
@@ -946,12 +985,11 @@ func (l *loop) submit(ctx context.Context, number int64, u loopSubmission) error
 	if u.mark.approves() && !u.mark.ByHand {
 		byHand, err := l.requestedByHand(ctx, number, u.seen)
 		if err != nil {
-			return fmt.Errorf("list reviews before an approval: %w", err)
+			return fmt.Errorf("%w: %w", errReviewsNotListed, err)
 		}
 		if byHand {
 			if u.release {
-				l.dropRelease(number, u.mark)
-				return nil
+				return l.dropRelease(number, u.mark)
 			}
 			l.app.logger().Info(byHandLog, "number", number, "round", u.mark.Round, "run", u.mark.Run)
 			u.mark = u.mark.takenBack()

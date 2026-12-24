@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -554,18 +556,29 @@ func TestLoopTellsTheWriterNoCIIsRead(t *testing.T) {
 // given once changes were requested by hand, even between the loop's decision
 // and the submission. Its review is on the pull request already.
 func TestLoopDoesNotReleaseOverChangesRequestedMeanwhile(t *testing.T) {
-	for _, nth := range []int{2, 3} {
+	// The request shows in the listing that precedes the comment, the
+	// submission, or its retry once the forge refused it.
+	for nth, submitErrs := range map[int]int{2: 0, 3: 0, 4: 1} {
 		a, f, _, _ := heldApproval(t)
 		f.checks[0].State = domain.CheckSuccess
+		f.submitErrs = submitErrs
 		requestByHand(f, nth)
+		var logs bytes.Buffer
+		a.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 		l := newLoop(a, f)
-		for range 2 {
+		for pass := range 2 + submitErrs {
+			if pass == submitErrs {
+				logs.Reset()
+			}
 			if err := l.pass(context.Background()); err != nil {
 				t.Fatal(err)
 			}
 		}
 		if len(f.reviews[7]) != 2 || f.reviews[7][1].Body != "Please fix." || len(l.unsent) != 0 {
 			t.Errorf("listing %d: %+v", nth, f.reviews[7])
+		}
+		if strings.Contains(logs.String(), "reviewed=1") || len(l.failures) != 0 {
+			t.Errorf("listing %d: a dropped release is counted as a review, or a failure %+v:\n%s", nth, l.failures, logs.String())
 		}
 	}
 }

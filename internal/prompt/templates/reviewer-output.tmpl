@@ -17,6 +17,7 @@ Rules:
 - "severity" is one of: {{join .Severities ", "}}.
 - "category" is one of: {{join .Categories ", "}}.
 - "confidence" is a number between 0 and 1.
-- "verdict" is one of: approve, comment, request_changes.
+- "verdict" is required, even next to findings or in an incremental review. It
+  is one of: approve, comment, request_changes.
 - Report at most {{.MaxFindings}} findings, most important first.
 - An empty "findings" array with verdict "approve" is a valid answer.{{template "reviewer-since-output" .}}{{end}}

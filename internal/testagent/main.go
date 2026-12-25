@@ -184,6 +184,9 @@ func main() {
 	case "timeout-silent":
 		// Stopped before it wrote anything at all.
 		time.Sleep(time.Minute)
+	case "no-verdict":
+		// A complete report, but for the verdict it leaves out.
+		fmt.Print(strings.Replace(validReport(id), `"verdict"`, `"note"`, 1))
 	case "wrong-reviewer":
 		fmt.Print(validReport("impostor"))
 	case "echo-prompt":

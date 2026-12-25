@@ -52,15 +52,44 @@ func TestParseReport(t *testing.T) {
 
 func TestParseReportStructuralErrors(t *testing.T) {
 	cases := map[string]string{
-		"wrong reviewer": strings.Replace(report, `"id": "r1"`, `"id": "r2"`, 1),
-		"bad schema":     strings.Replace(report, `"schema_version": "1"`, `"schema_version": "9"`, 1),
-		"bad verdict":    strings.Replace(report, `"verdict": "comment"`, `"verdict": "lgtm"`, 1),
-		"no json":        "nothing",
+		"wrong reviewer":          strings.Replace(report, `"id": "r1"`, `"id": "r2"`, 1),
+		"bad schema":              strings.Replace(report, `"schema_version": "1"`, `"schema_version": "9"`, 1),
+		"bad verdict":             strings.Replace(report, `"verdict": "comment"`, `"verdict": "lgtm"`, 1),
+		"no json":                 "nothing",
+		"no verdict, no findings": `{"schema_version":"1","reviewer":{"id":"r1"},"summary":"s"}`,
+		"no verdict, no summary":  `{"schema_version":"1","reviewer":{"id":"r1"},"summary":" ","findings":[]}`,
 	}
 	for name, in := range cases {
 		if _, _, err := ParseReport([]byte(in), "r1", nil, nil, Limits{}); err == nil {
 			t.Errorf("%s: expected error", name)
 		}
+	}
+}
+
+// TestParseReportWithoutAVerdict: a complete report that leaves the verdict out
+// keeps its findings, and is a comment, never an approval.
+func TestParseReportWithoutAVerdict(t *testing.T) {
+	finding := `{"id":"a","category":"correctness","severity":"medium","confidence":0.5,"file":"a.go","start_line":1,"end_line":1,"title":"kept"}`
+	for name, tc := range map[string]struct {
+		in       string
+		findings int
+	}{
+		"absent":      {`{"schema_version":"1","reviewer":{"id":"r1"},"summary":"s","findings":[` + finding + `]}`, 1},
+		"empty":       {`{"schema_version":"1","reviewer":{"id":"r1"},"summary":"s","verdict":"","findings":[` + finding + `]}`, 1},
+		"no findings": {`{"schema_version":"1","reviewer":{"id":"r1"},"summary":"s","findings":[]}`, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rep, warnings, err := ParseReport([]byte(tc.in), "r1", nil, nil, Limits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.Verdict != domain.VerdictComment || len(rep.Findings) != tc.findings {
+				t.Errorf("verdict %q, findings %+v", rep.Verdict, rep.Findings)
+			}
+			if len(warnings) != 1 || warnings[0] != missingVerdictWarning {
+				t.Errorf("warnings: %v", warnings)
+			}
+		})
 	}
 }
 

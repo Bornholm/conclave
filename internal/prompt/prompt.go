@@ -465,7 +465,13 @@ type CommentInput struct {
 	// WithoutCI says no CI is read on the head any more, ci.enabled turned
 	// off or a forge that reports none: the approval is given without one.
 	WithoutCI bool
-	MaxBytes  int
+	// StartedOver says the rounds start over, for changes requested by hand
+	// after an approval.
+	StartedOver bool
+	// ByHand says the review would have approved, had changes not been
+	// requested by hand while it ran.
+	ByHand   bool
+	MaxBytes int
 	// KeepFrom is the lowest severity of a finding the comment must keep,
 	// each with its file: medium, or lower when the loop requests changes
 	// from lower.

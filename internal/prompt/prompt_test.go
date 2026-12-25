@@ -271,6 +271,16 @@ func TestCommentPrompt(t *testing.T) {
 	if !strings.Contains(string(p), "the pull request is approved") {
 		t.Error("approval not said")
 	}
+	in.StartedOver = true
+	p, _ = Comment(in)
+	if !strings.Contains(string(p), "The automatic reviews start over") {
+		t.Errorf("the new cycle is not said:\n%s", p)
+	}
+	in.Verdict, in.Round, in.ByHand = domain.VerdictComment, 3, true
+	p, _ = Comment(in)
+	if !strings.Contains(string(p), "that request stands") || strings.Contains(string(p), "without blocking the merge") || strings.Contains(string(p), "no further automatic review") {
+		t.Errorf("a review that changes requested by hand kept from approving:\n%s", p)
+	}
 	in.KeepFrom = domain.SeverityLow
 	p, _ = Comment(in)
 	if !strings.Contains(string(p), "rated low or above is rejected") || !strings.Contains(string(p), "Informational findings\n  go in one short list") {

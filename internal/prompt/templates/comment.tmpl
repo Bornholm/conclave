@@ -36,7 +36,10 @@ comment before you answer. Whether or not it is:
 CONTENT
 - The verdict is "{{.Verdict}}": {{if eq .Verdict "approve"}}the pull request is approved. Say so in the first
   sentence; list what remains, if anything, as optional.{{else if eq .Verdict "request_changes"}}changes are requested. The first
-  sentence says what blocks the merge.{{else}}remarks, without blocking the merge. The first
+  sentence says what blocks the merge.{{else if .ByHand}}remarks. A maintainer requested changes by hand while
+  this review ran: the first sentence says that request stands and is what
+  blocks the merge. Never say that this review approves, nor that nothing
+  blocks the merge.{{else}}remarks, without blocking the merge. The first
   sentence says so.{{end}} Do not change the verdict.
 - Do not add findings and do not drop one the review rates {{.KeepFrom}} or above.
   Do not soften or harden a severity. Write each file path exactly as the
@@ -72,8 +75,13 @@ CONTENT
   whether their fixes were accepted. Then what is still there, then what is
   new.
 {{- end}}
+{{- if .StartedOver}}
+- An earlier review approved this pull request, and a maintainer requested
+  changes by hand since. The automatic reviews start over and are counted
+  from 1 again: say so in one short sentence.
+{{- end}}
 - This is review {{.Round}} of at most {{.MaxRounds}} on this pull request.
-{{- if and (ge .Round .MaxRounds) (ne .Verdict "approve")}} It is the last
+{{- if and (ge .Round .MaxRounds) (ne .Verdict "approve") (not .ByHand)}} It is the last
   automatic one: end with one sentence saying no further automatic review
   will follow, and that a maintainer takes it from here.
 {{- end}}

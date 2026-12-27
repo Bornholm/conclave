@@ -29,6 +29,8 @@ import (
 	"github.com/bornholm/conclave/internal/testutil"
 )
 
+func TestMain(m *testing.M) { os.Exit(testutil.Run(m)) }
+
 // fakeForge serves one pull request and a few issues from memory.
 type fakeForge struct {
 	pr     *domain.PullRequest

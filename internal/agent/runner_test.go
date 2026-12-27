@@ -13,6 +13,8 @@ import (
 	"github.com/bornholm/conclave/internal/testutil"
 )
 
+func TestMain(m *testing.M) { os.Exit(testutil.Run(m)) }
+
 func testCfg(t *testing.T, mode, input string, cmdExtra ...string) (*config.Config, config.AgentConfig) {
 	t.Helper()
 	cfg := &config.Config{Review: config.ReviewConfig{AgentTimeout: 5 * time.Second, LeadTimeout: 5 * time.Second,

@@ -10,6 +10,8 @@ import (
 	"github.com/bornholm/conclave/internal/testutil"
 )
 
+func TestMain(m *testing.M) { os.Exit(testutil.Run(m)) }
+
 func run(t *testing.T, mode string, timeout time.Duration, maxOut int64) (*Result, error) {
 	t.Helper()
 	r := &ExecRunner{KillDelay: 500 * time.Millisecond}

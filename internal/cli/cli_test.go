@@ -24,7 +24,7 @@ const isolated = "inherits: false\n"
 // tests write do not declare it.
 func TestMain(m *testing.M) {
 	os.Unsetenv(config.ProfileEnv)
-	os.Exit(m.Run())
+	os.Exit(testutil.Run(m))
 }
 
 func TestProfileSelection(t *testing.T) {

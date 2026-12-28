@@ -71,11 +71,11 @@ func (m loopMark) approves() bool {
 	return m.Verdict == domain.VerdictApprove || m.Held == domain.VerdictApprove || m.ByHand
 }
 
-var loopMarkRe = regexp.MustCompile(`<!-- conclave-loop (\{[^\n]*?\}) -->`)
+var loopMarkRe = regexp.MustCompile(regexp.QuoteMeta(domain.LoopMarkPrefix) + `(\{[^\n]*?\}) -->`)
 
 func (m loopMark) String() string {
 	data, _ := json.Marshal(m)
-	return "<!-- conclave-loop " + string(data) + " -->"
+	return domain.LoopMarkPrefix + string(data) + " -->"
 }
 
 // compare orders two marks by cycle, then by round.

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -172,6 +173,28 @@ func TestEverySkillNamesItsDirectory(t *testing.T) {
 		}
 		if !strings.Contains(head, "\ndescription: ") {
 			t.Errorf("%s: no description, pi would not load it", s.Name())
+		}
+	}
+}
+
+// TestSkillsHoldNoArgumentPlaceholder: Claude Code replaces $1, $ARGUMENTS and
+// the like in a skill by the arguments it is invoked with, inside the shell
+// commands too.
+func TestSkillsHoldNoArgumentPlaceholder(t *testing.T) {
+	skills, err := fs.ReadDir(assets, skillsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	placeholder := regexp.MustCompile(`\$\{?([0-9]|ARGUMENTS)`)
+	for _, s := range skills {
+		data, err := assets.ReadFile(skillsDir + "/" + s.Name() + "/SKILL.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(data), "\n") {
+			if placeholder.MatchString(line) {
+				t.Errorf("%s:%d: replaced when the skill is given arguments: %s", s.Name(), i+1, line)
+			}
 		}
 	}
 }

@@ -28,7 +28,7 @@ reviewers, plus one lead run.
 
 ```bash
 OUT=$(mktemp -d)
-nohup sh -c 'out=$1; shift; conclave triage "$@" > "$out/triage.md" 2> "$out/triage.log"; echo $? > "$out/triage.done"' sh "$OUT" --all --since 90d --limit 20 >/dev/null 2>&1 &
+OUT="$OUT" nohup sh -c 'conclave triage "$@" > "$OUT/triage.md" 2> "$OUT/triage.log"; echo $? > "$OUT/triage.done"' sh --all --since 90d --limit 20 >/dev/null 2>&1 &
 until [ -f "$OUT/triage.done" ]; do sleep 10; done; echo "exit=$(cat "$OUT/triage.done")"
 ```
 

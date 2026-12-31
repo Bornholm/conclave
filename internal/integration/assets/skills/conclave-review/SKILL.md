@@ -13,7 +13,7 @@ findings before repeating them, then report or post.
 
 ```bash
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/conclave-review.XXXXXX")
-nohup sh -c 'conclave review "$2" > "$1/review.md" 2> "$1/review.log"; echo $? > "$1/review.done"' sh "$OUT" N >/dev/null 2>&1 &
+OUT="$OUT" nohup sh -c 'conclave review "$@" > "$OUT/review.md" 2> "$OUT/review.log"; echo $? > "$OUT/review.done"' sh N >/dev/null 2>&1 &
 echo "$OUT"
 ```
 
@@ -21,7 +21,7 @@ Note the directory it prints. A shell variable does not survive from one tool
 call to the next in most agents, so the commands below use that literal path
 wherever they say `$OUT`.
 
-Values reach the inner shell as positional arguments, never pasted into its
+The arguments of `conclave review` go after `sh`, never pasted into the inner
 script: a value holding a quote would otherwise end the string and run the rest
 as a command.
 
@@ -140,7 +140,7 @@ than starting over:
 
 ```bash
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/conclave-review.XXXXXX")
-nohup sh -c 'conclave review "$2" --since last --responses "$1/responses.txt" > "$1/review.md" 2> "$1/review.log"; echo $? > "$1/review.done"' sh "$OUT" N >/dev/null 2>&1 &
+OUT="$OUT" nohup sh -c 'conclave review "$@" > "$OUT/review.md" 2> "$OUT/review.log"; echo $? > "$OUT/review.done"' sh N --since last --responses "$OUT/responses.txt" >/dev/null 2>&1 &
 echo "$OUT"
 ```
 

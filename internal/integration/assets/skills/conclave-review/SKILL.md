@@ -71,8 +71,8 @@ failed review, below.
 An exit code of 0 does not make a sound review: Conclave carries on as long as
 one reviewer reported. When too few did, it adds an `**Incomplete review:**`
 line and turns an approval into `comment`; an older version does neither, so
-count for yourself. Before the verdict, read the
-`**Reviewers:** X/Y successful` line of the report. Y is the number of
+count for yourself. Before you state the verdict, read the
+`**Reviewers:** X/Y successful` line of its header. Y is the number of
 reviewers the configuration enables, X those that left a report; one stopped
 as a straggler without a report is missing like any other.
 

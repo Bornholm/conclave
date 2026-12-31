@@ -240,7 +240,7 @@ func (a *App) Review(ctx context.Context, req ReviewRequest) (*ReviewResult, err
 		if previous.Responses != req.Responses {
 			sinceWarnings = append(sinceWarnings, fmt.Sprintf("the author's responses were cut to review.limits.max_comment_bytes (%d bytes): the agents did not see the end", cfg.Review.Limits.MaxCommentBytes))
 		}
-		log.Info("incremental review", "since", previous.RunID, "previous_head", previous.HeadSHA, "previous_findings", len(previous.Findings))
+		log.Info("incremental review", "since", previous.RunID, "previous_head", previous.HeadSHA, "previous_findings", len(previous.Findings), "previous_incomplete", previous.Incomplete)
 	}
 	now := time.Now()
 	runID := artifact.NewRunID(now, pr.Number)
@@ -298,9 +298,12 @@ func (a *App) Review(ctx context.Context, req ReviewRequest) (*ReviewResult, err
 		_ = store.Write("context", "diff.patch", r.diff)
 		// An incremental review starts from the changes since the previous
 		// one: the whole diff, read on every turn of every agent when inlined,
-		// is given as a file, read where those changes lead.
+		// is given as a file, read where those changes lead. Measured against
+		// an incomplete review, it is given as in a full one: approving on
+		// the changes alone would leave the rest to the few reviewers that
+		// reported.
 		r.diffLarge = int64(len(r.diff)) > cfg.InlineDiffBytes()
-		r.diffSince = len(r.sinceDiffText) > 0 && len(r.diff) > 0
+		r.diffSince = len(r.sinceDiffText) > 0 && len(r.diff) > 0 && !previous.Incomplete
 		if r.diffLarge || r.diffSince {
 			idx := prompt.IndexDiff(r.diff)
 			r.diffIndex = &idx

@@ -136,6 +136,10 @@ type PreviousReview struct {
 	Findings []ConsolidatedFinding `json:"findings"`
 	// Responses is the author's free-text answer to the previous review.
 	Responses string `json:"responses,omitempty"`
+	// Incomplete says too few reviewers reported on the previous review for
+	// it to approve: the code it says nothing about was not checked either,
+	// so the whole pull request is reviewed again.
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // PreviousID is the id the prompt gives to the i-th previous finding.

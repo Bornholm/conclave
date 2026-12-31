@@ -3,8 +3,11 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bornholm/conclave/internal/config"
 	"github.com/bornholm/conclave/internal/domain"
@@ -54,5 +57,58 @@ func TestIncompleteReviewDoesNotApprove(t *testing.T) {
 				t.Errorf("incomplete said = %v, want %v: %v", got, c.incomplete, rv.Warnings)
 			}
 		})
+	}
+}
+
+// TestLoopReviewsInFullAfterAnIncompleteReview: the loop submits an incomplete
+// review as a comment, holds no approval to give once the CI has passed, waits
+// for a new head, and then reviews the whole pull request again: approving on
+// the changes since would rest on the one reviewer that read the rest.
+func TestLoopReviewsInFullAfterAnIncompleteReview(t *testing.T) {
+	a, f, dir := newLoopApp(t, agentCfg(t, "r1", config.RoleReviewer, "approving"), agentCfg(t, "r2", config.RoleReviewer, "exit-1"),
+		agentCfg(t, "lead", config.RoleLead, "approving"))
+	f.checks = []domain.Check{{Name: "test", State: domain.CheckPending}}
+	var noWait time.Duration
+	a.Config.CI.MaxWait = &noWait
+	pass := func(want int) loopMark {
+		t.Helper()
+		if err := a.Loop(context.Background(), LoopRequest{Once: true}); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.reviews[7]) != want {
+			t.Fatalf("%d reviews submitted, want %d: %+v", len(f.reviews[7]), want, f.reviews[7])
+		}
+		m, _ := parseLoopMark(f.reviews[7][want-1].Body)
+		return m
+	}
+	if m := pass(1); m.Verdict != domain.VerdictComment || m.Held != "" || m.Round != 1 {
+		t.Errorf("incomplete review: mark %+v", m)
+	}
+	p, err := os.ReadFile(filepath.Join(a.RunsBase, pass(1).Run, "prompts", "comment-lead.txt"))
+	if err != nil || !strings.Contains(string(p), "that the review is incomplete") {
+		t.Errorf("the writer is not told the review is incomplete: %v\n%s", err, p)
+	}
+	f.checks[0].State = domain.CheckSuccess
+	pass(1)
+
+	advanceHead(t, a, dir)
+	a.Config.Agents[1].Environment["CONCLAVE_TESTAGENT_MODE"] = "approving"
+	m := pass(2)
+	if m.Verdict != domain.VerdictApprove || m.Round != 2 {
+		t.Errorf("complete review: mark %+v", m)
+	}
+	p, err = os.ReadFile(filepath.Join(a.RunsBase, m.Run, "prompts", "reviewer-r1.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"PREVIOUS REVIEW", "That review was incomplete", "CHANGES SINCE THE PREVIOUS REVIEW", "DIFF (git diff "} {
+		if !strings.Contains(string(p), want) {
+			t.Errorf("reviewer prompt lacks %q:\n%s", want, p)
+		}
+	}
+	for _, unwanted := range []string{"This review is incremental", "starting with the"} {
+		if strings.Contains(string(p), unwanted) {
+			t.Errorf("reviewer prompt says %q:\n%s", unwanted, p)
+		}
 	}
 }

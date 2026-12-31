@@ -136,6 +136,10 @@ type PreviousReview struct {
 	Findings []ConsolidatedFinding `json:"findings"`
 	// Responses is the author's free-text answer to the previous review.
 	Responses string `json:"responses,omitempty"`
+	// Incomplete says too few reviewers reported on the previous review for
+	// it to approve: the code it says nothing about was not checked either,
+	// so the whole pull request is reviewed again.
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // PreviousID is the id the prompt gives to the i-th previous finding.
@@ -267,6 +271,15 @@ type ReviewMeta struct {
 	// Since is the previous review an incremental review is measured
 	// against: its findings, so the rendering can name what was fixed.
 	Since *PreviousReview `json:"since,omitempty"`
+}
+
+// Incomplete reports whether too few of the reviewers left a report for the
+// review to approve: more than half of them failed, or a single one reported
+// when several were configured. A configuration with one reviewer asked for
+// that one only.
+func (m ReviewMeta) Incomplete() bool {
+	failed := m.ReviewersTotal - m.ReviewersSucceeded
+	return failed > 0 && (m.ReviewersSucceeded < 2 || 2*failed > m.ReviewersTotal)
 }
 
 // UnmarshalJSON accepts a numeric or string "id": agents disagree on the type

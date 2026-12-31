@@ -281,6 +281,11 @@ func TestCommentPrompt(t *testing.T) {
 	if !strings.Contains(string(p), "that request stands") || strings.Contains(string(p), "without blocking the merge") || strings.Contains(string(p), "no further automatic review") {
 		t.Errorf("a review that changes requested by hand kept from approving:\n%s", p)
 	}
+	in.ByHand, in.Incomplete = false, true
+	p, _ = Comment(in)
+	if !strings.Contains(string(p), "that the review is incomplete") || !strings.Contains(string(p), "too few of its\n  reviewers reported") || strings.Contains(string(p), "without blocking the merge") {
+		t.Errorf("a review too few reviewers reported on:\n%s", p)
+	}
 	in.KeepFrom = domain.SeverityLow
 	p, _ = Comment(in)
 	if !strings.Contains(string(p), "rated low or above is rejected") || !strings.Contains(string(p), "Informational findings\n  go in one short list") {

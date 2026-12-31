@@ -240,7 +240,7 @@ func (a *App) Review(ctx context.Context, req ReviewRequest) (*ReviewResult, err
 		if previous.Responses != req.Responses {
 			sinceWarnings = append(sinceWarnings, fmt.Sprintf("the author's responses were cut to review.limits.max_comment_bytes (%d bytes): the agents did not see the end", cfg.Review.Limits.MaxCommentBytes))
 		}
-		log.Info("incremental review", "since", previous.RunID, "previous_head", previous.HeadSHA, "previous_findings", len(previous.Findings))
+		log.Info("incremental review", "since", previous.RunID, "previous_head", previous.HeadSHA, "previous_findings", len(previous.Findings), "previous_incomplete", previous.Incomplete)
 	}
 	now := time.Now()
 	runID := artifact.NewRunID(now, pr.Number)
@@ -298,9 +298,12 @@ func (a *App) Review(ctx context.Context, req ReviewRequest) (*ReviewResult, err
 		_ = store.Write("context", "diff.patch", r.diff)
 		// An incremental review starts from the changes since the previous
 		// one: the whole diff, read on every turn of every agent when inlined,
-		// is given as a file, read where those changes lead.
+		// is given as a file, read where those changes lead. Measured against
+		// an incomplete review, it is given as in a full one: approving on
+		// the changes alone would leave the rest to the few reviewers that
+		// reported.
 		r.diffLarge = int64(len(r.diff)) > cfg.InlineDiffBytes()
-		r.diffSince = len(r.sinceDiffText) > 0 && len(r.diff) > 0
+		r.diffSince = len(r.sinceDiffText) > 0 && len(r.diff) > 0 && !previous.Incomplete
 		if r.diffLarge || r.diffSince {
 			idx := prompt.IndexDiff(r.diff)
 			r.diffIndex = &idx
@@ -463,6 +466,7 @@ func (a *App) execute(ctx context.Context, r *run, req ReviewRequest) (*domain.C
 		warnings = append(warnings, keepStillPresent(review, r.previous, r.changed)...)
 		consolidation.SortConsolidated(review.Findings)
 		review.Meta = meta
+		warnings = append(warnings, a.holdIncomplete(review)...)
 		review.Warnings = append(r.runWarningsSoFar(), warnings...)
 		return review, nil
 	}
@@ -485,9 +489,28 @@ func (a *App) execute(ctx context.Context, r *run, req ReviewRequest) (*domain.C
 	warnings = append(warnings, keepStillPresent(review, r.previous, r.changed)...)
 	consolidation.SortConsolidated(review.Findings)
 	review.Meta = meta
+	warnings = append(warnings, a.holdIncomplete(review)...)
 	// Read once the lead has run: it raises run warnings too.
 	review.Warnings = append(r.runWarningsSoFar(), warnings...)
 	return review, nil
+}
+
+// holdIncomplete keeps a review that too few reviewers reported on from
+// approving, and says so whatever its verdict. It runs before the CI is
+// applied: an approval taken back here is not one the CI holds, that the loop
+// would give once the CI has passed.
+func (a *App) holdIncomplete(review *domain.ConsolidatedReview) []string {
+	m := review.Meta
+	if !m.Incomplete() {
+		return nil
+	}
+	a.logger().Warn("incomplete review: too few reviewers reported", "reports", m.ReviewersSucceeded, "reviewers", m.ReviewersTotal)
+	w := fmt.Sprintf("only %d of %d reviewers reported: the review is incomplete and cannot approve", m.ReviewersSucceeded, m.ReviewersTotal)
+	if review.Verdict == domain.VerdictApprove {
+		review.Verdict = domain.VerdictComment
+		w += ", its approval is reported as comment"
+	}
+	return []string{w}
 }
 
 // TruncationMarker is appended to text conclave had to cut.

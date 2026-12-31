@@ -47,18 +47,18 @@ OUT=$(mktemp -d)
 cat > "$OUT/question.txt" <<'CONCLAVE_QUESTION_END'
 Where is the retry policy of the HTTP client, and what does it retry?
 CONCLAVE_QUESTION_END
-nohup sh -c 'conclave ask --project . < "$1/question.txt" > "$1/answer.md" 2> "$1/answer.log"; echo $? > "$1/answer.done"' sh "$OUT" >/dev/null 2>&1 &
+OUT="$OUT" nohup sh -c 'conclave ask "$@" < "$OUT/question.txt" > "$OUT/answer.md" 2> "$OUT/answer.log"; echo $? > "$OUT/answer.done"' sh --project . >/dev/null 2>&1 &
 until [ -f "$OUT/answer.done" ]; do sleep 10; done; echo "exit=$(cat "$OUT/answer.done")"
 ```
 
 With `--context FILE` the question still comes from standard input. With
 `--context -`, standard input is the context, so the question has to be a
 positional argument: not `-q`, which cannot be combined with a positional one.
-Pass it to the inner shell as `"$2"`:
+Pass it after `sh`, like the other arguments:
 
 ```bash
 OUT=$(mktemp -d)
-nohup sh -c 'conclave ask "$2" --context - < "$1/context.log" > "$1/answer.md" 2> "$1/answer.log"; echo $? > "$1/answer.done"' sh "$OUT" "What is crashing here, and why?" >/dev/null 2>&1 &
+OUT="$OUT" nohup sh -c 'conclave ask "$@" < "$OUT/context.log" > "$OUT/answer.md" 2> "$OUT/answer.log"; echo $? > "$OUT/answer.done"' sh "What is crashing here, and why?" --context - >/dev/null 2>&1 &
 ```
 
 with the material written to `$OUT/context.log` first.

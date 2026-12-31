@@ -38,6 +38,8 @@ A `fixed` or `withdrawn` without evidence is ignored, the same rule `triage` app
 
 Then the reviewers look for anything new, starting with the changes since the previous review.
 
+When the previous review was [incomplete](configuration.md#agent-contract), too few of its reviewers having reported, what it does not mention was not checked. Its findings get a status all the same, but the reviewers are given the whole diff as in a full review, and told to review the whole pull request.
+
 When the diff is not the plain increment, the prompt says so. A head that did not move gets every previous finding checked again all the same. A branch rewritten since the previous review gives a diff that also carries changes from the base. A previous head missing from the clone is fetched, from the pull request's ref and then the remote, like the current one; one that cannot be found anywhere, after a force push for instance, gives no diff at all: the previous findings are compared with the code at the head.
 
 With `review.include.diff: false`, the diff since the previous review stays out of the prompt as well, and the agents are given the `git diff` command instead.

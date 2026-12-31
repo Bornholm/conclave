@@ -67,7 +67,7 @@ func loadPrevious(base string, repo domain.Repository, pr *domain.PullRequest, s
 	if runID == "" && hasManifest {
 		runID = m.ID
 	}
-	return &domain.PreviousReview{RunID: runID, HeadSHA: review.Meta.HeadSHA, Findings: review.Findings}, nil
+	return &domain.PreviousReview{RunID: runID, HeadSHA: review.Meta.HeadSHA, Findings: review.Findings, Incomplete: review.Meta.Incomplete()}, nil
 }
 
 // runManifest reads the manifest of a run directory, if dir is one.

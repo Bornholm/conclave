@@ -13,7 +13,7 @@ findings before repeating them, then report or post.
 
 ```bash
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/conclave-review.XXXXXX")
-nohup sh -c 'conclave review "$2" > "$1/review.md" 2> "$1/review.log"; echo $? > "$1/review.done"' sh "$OUT" N >/dev/null 2>&1 &
+OUT="$OUT" nohup sh -c 'conclave review "$@" > "$OUT/review.md" 2> "$OUT/review.log"; echo $? > "$OUT/review.done"' sh N >/dev/null 2>&1 &
 echo "$OUT"
 ```
 
@@ -21,7 +21,7 @@ Note the directory it prints. A shell variable does not survive from one tool
 call to the next in most agents, so the commands below use that literal path
 wherever they say `$OUT`.
 
-Values reach the inner shell as positional arguments, never pasted into its
+The arguments of `conclave review` go after `sh`, never pasted into the inner
 script: a value holding a quote would otherwise end the string and run the rest
 as a command.
 
@@ -63,7 +63,51 @@ The loop ends on its own, so it is safe to run in the background. Read the
 diff or the touched files while it runs instead of idling.
 
 A non-zero exit means the run failed: the last lines of `review.log` say why,
-and the run directory they name keeps each agent's raw output.
+and the run directory they name keeps each agent's raw output. Report it as a
+failed review, below.
+
+## Check that enough reviewers reported
+
+An exit code of 0 does not make a sound review: Conclave carries on as long as
+one reviewer reported. When too few did, it adds an `**Incomplete review:**`
+line and turns an approval into `comment`; an older version does neither, so
+count for yourself. Before you state the verdict, read the
+`**Reviewers:** X/Y successful` line of its header. Y is the number of
+reviewers the configuration enables, X those that left a report; one stopped
+as a straggler without a report is missing like any other.
+
+| Reviewers | The review is |
+| --- | --- |
+| the run exited non-zero, or more than half of the reviewers failed | failed |
+| X is 1 and Y is 2 or more | failed, whatever the share |
+| X is 1 and Y is 1 | normal: the configuration asks for one reviewer |
+| some failed, half of them at most, and X is 2 or more | usable: name the missing ones |
+
+A failed review validates nothing. Never present its verdict as the outcome,
+never approve on it, and never read its lack of findings as a clean pull
+request. Its findings may still be real: verify them as below and give them as
+leads, not as a review.
+
+Open the answer with the failure, before any finding:
+
+1. That the review failed, and how many reviewers did: "3 of 4 reviewers
+   failed, this review does not count".
+2. Why, for each one, from the "Reviewer failures" section of the report, or
+   the `reviewer failed` lines of `review.log` when the report has none. Name
+   the cause (quota exhausted, provider unreachable, timeout, no usable
+   report), not only the agent. When the message is vague, look in the run
+   directory, under `raw/`.
+3. What to do next. When the cause is the provider or the model, offer to run
+   the review again on another profile. `conclave config validate` lists the
+   declared ones; read the configuration files it names, and offer one that
+   moves the failed agents off what failed. Without such a profile, say so and
+   offer to run again later, or to fix what the cause points to.
+
+Offer, and wait for the answer: another profile may cost more, or send the
+code to another provider. Once the user agrees, launch again with the same
+command, `CONCLAVE_PROFILE=NAME` put before `nohup`. For an incremental review,
+replace `--since last` with `--since RUN`, the run id of the last sound review:
+a failed review that exited 0 is the one `last` would pick.
 
 ## Check the revision before saying anything
 
@@ -96,7 +140,7 @@ than starting over:
 
 ```bash
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/conclave-review.XXXXXX")
-nohup sh -c 'conclave review "$2" --since last --responses "$1/responses.txt" > "$1/review.md" 2> "$1/review.log"; echo $? > "$1/review.done"' sh "$OUT" N >/dev/null 2>&1 &
+OUT="$OUT" nohup sh -c 'conclave review "$@" > "$OUT/review.md" 2> "$OUT/review.log"; echo $? > "$OUT/review.done"' sh N --since last --responses "$OUT/responses.txt" >/dev/null 2>&1 &
 echo "$OUT"
 ```
 
@@ -104,7 +148,9 @@ echo "$OUT"
 to Pn, and the diff since the head it reviewed. With that diff, the whole
 pull request diff is a file in the reviewers' worktree rather than in the
 prompt; without it, when the head did not move or the previous head is gone,
-the whole diff is inlined as in a full review. They mark each one `fixed`,
+the whole diff is inlined as in a full review. After an incomplete review,
+the whole diff is given as in a full review too, and the reviewers are asked to
+review the whole pull request again. They mark each one `fixed`,
 `still-present` or `withdrawn`, and the report opens with a "Since the
 previous review" section. Wait for the push to show on the forge before
 launching, or the review measures the old head against itself.
@@ -132,7 +178,9 @@ calls `still-present` is the first to check.
 
 ## Reporting back
 
-Lead with the verdict and the revision, then rank by what actually matters.
+A failed review opens with its failure, as said above, not with a verdict.
+Otherwise lead with the verdict and the revision, then rank by what actually
+matters. When some reviewers are missing, say which and why next to the verdict.
 On an incremental review, say first what the previous round asked for and is
 now fixed or withdrawn, verified, then what remains and what is new. Do
 not transcribe the report, it is already on disk: give its path and spend the
@@ -147,8 +195,9 @@ Never post to the forge unless asked. When asked, on GitHub:
 gh pr review N --request-changes --body-file comment.md
 ```
 
-`--comment` for remarks without a verdict, `--approve` when clean. A structure
-that reads well:
+`--comment` for remarks without a verdict, `--approve` when clean. Never
+`--approve` on a failed review, even when asked to post it: say why, and offer
+to run it again first. A structure that reads well:
 
 1. What the previous round asked for and is now closed, verified in the tree,
    so the author does not have to guess whether their fixes were accepted.

@@ -45,7 +45,7 @@ func Markdown(w io.Writer, review *domain.ConsolidatedReview, opts Options) erro
 	b.WriteString("## Conclave review\n\n")
 	fmt.Fprintf(&b, "**Verdict:** %s  \n", label(review.Verdict))
 	if m.Incomplete() {
-		fmt.Fprintf(&b, "**Incomplete review:** only %d of %d reviewers reported, it cannot approve  \n", m.ReviewersSucceeded, m.ReviewersTotal)
+		b.WriteString("**Incomplete review:** too few reviewers reported, it cannot approve  \n")
 	}
 	if m.PRNumber != 0 {
 		fmt.Fprintf(&b, "**Pull request:** #%d — %s  \n", m.PRNumber, escape(m.PRTitle))

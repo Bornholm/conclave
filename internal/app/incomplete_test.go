@@ -106,6 +106,9 @@ func TestLoopReviewsInFullAfterAnIncompleteReview(t *testing.T) {
 			t.Errorf("reviewer prompt lacks %q:\n%s", want, p)
 		}
 	}
+	if lp, _ := os.ReadFile(filepath.Join(a.RunsBase, m.Run, "prompts", "lead.txt")); !strings.Contains(string(lp), "That review was incomplete") {
+		t.Errorf("the lead is not told the previous review was incomplete:\n%s", lp)
+	}
 	for _, unwanted := range []string{"This review is incremental", "starting with the"} {
 		if strings.Contains(string(p), unwanted) {
 			t.Errorf("reviewer prompt says %q:\n%s", unwanted, p)

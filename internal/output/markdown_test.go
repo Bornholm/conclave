@@ -63,7 +63,7 @@ func TestMarkdown(t *testing.T) {
 	rv.Meta.ReviewersSucceeded = 1
 	buf.Reset()
 	Markdown(&buf, rv, Options{})
-	if !strings.Contains(buf.String(), "**Incomplete review:** only 1 of 3 reviewers reported") {
+	if !strings.Contains(buf.String(), "**Incomplete review:** too few reviewers reported") {
 		t.Errorf("incomplete review not said:\n%s", buf.String())
 	}
 }

@@ -148,7 +148,9 @@ echo "$OUT"
 to Pn, and the diff since the head it reviewed. With that diff, the whole
 pull request diff is a file in the reviewers' worktree rather than in the
 prompt; without it, when the head did not move or the previous head is gone,
-the whole diff is inlined as in a full review. They mark each one `fixed`,
+the whole diff is inlined as in a full review. After an incomplete review,
+the whole diff is given as in a full review too, and the reviewers are asked to
+review the whole pull request again. They mark each one `fixed`,
 `still-present` or `withdrawn`, and the report opens with a "Since the
 previous review" section. Wait for the push to show on the forge before
 launching, or the review measures the old head against itself.

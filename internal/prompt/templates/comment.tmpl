@@ -32,6 +32,9 @@ comment before you answer. Whether or not it is:
 - Leave out how the review was produced: no agent ids, no models, no counts
   of reviewers, no warnings about agents. Keep a warning only when it says
   the review is incomplete, in one sentence.
+{{- if .Incomplete}} This one is: too few of its
+  reviewers reported. Say it, without the counts.
+{{- end}}
 
 CONTENT
 - The verdict is "{{.Verdict}}": {{if eq .Verdict "approve"}}the pull request is approved. Say so in the first
@@ -39,7 +42,9 @@ CONTENT
   sentence says what blocks the merge.{{else if .ByHand}}remarks. A maintainer requested changes by hand while
   this review ran: the first sentence says that request stands and is what
   blocks the merge. Never say that this review approves, nor that nothing
-  blocks the merge.{{else}}remarks, without blocking the merge. The first
+  blocks the merge.{{else if .Incomplete}}remarks. The first sentence says so,
+  and that the review is incomplete. Never say that the pull request is
+  clean, nor that nothing blocks the merge.{{else}}remarks, without blocking the merge. The first
   sentence says so.{{end}} Do not change the verdict.
 - Do not add findings and do not drop one the review rates {{.KeepFrom}} or above.
   Do not soften or harden a severity. Write each file path exactly as the

@@ -18,7 +18,7 @@ conclave agents install pi --force
 | File | Role |
 |---|---|
 | `extensions/conclave.ts` | Pi only: paces a run to the deadline Conclave exports |
-| `skills/conclave-review/SKILL.md` | runs a review, checks the revision, verifies the findings before repeating them |
+| `skills/conclave-review/SKILL.md` | runs a review, checks the revision and that enough reviewers reported, verifies the findings before repeating them |
 | `skills/conclave-ask/SKILL.md` | puts a question to several agents and keeps their disagreements apart |
 | `skills/conclave-triage/SKILL.md` | triages issues and verifies the `fixed` and `obsolete` claims first |
 

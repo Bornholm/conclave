@@ -463,6 +463,7 @@ func (a *App) execute(ctx context.Context, r *run, req ReviewRequest) (*domain.C
 		warnings = append(warnings, keepStillPresent(review, r.previous, r.changed)...)
 		consolidation.SortConsolidated(review.Findings)
 		review.Meta = meta
+		warnings = append(warnings, a.holdIncomplete(review)...)
 		review.Warnings = append(r.runWarningsSoFar(), warnings...)
 		return review, nil
 	}
@@ -485,9 +486,28 @@ func (a *App) execute(ctx context.Context, r *run, req ReviewRequest) (*domain.C
 	warnings = append(warnings, keepStillPresent(review, r.previous, r.changed)...)
 	consolidation.SortConsolidated(review.Findings)
 	review.Meta = meta
+	warnings = append(warnings, a.holdIncomplete(review)...)
 	// Read once the lead has run: it raises run warnings too.
 	review.Warnings = append(r.runWarningsSoFar(), warnings...)
 	return review, nil
+}
+
+// holdIncomplete keeps a review that too few reviewers reported on from
+// approving, and says so whatever its verdict. It runs before the CI is
+// applied: an approval taken back here is not one the CI holds, that the loop
+// would give once the CI has passed.
+func (a *App) holdIncomplete(review *domain.ConsolidatedReview) []string {
+	m := review.Meta
+	if !m.Incomplete() {
+		return nil
+	}
+	a.logger().Warn("incomplete review: too few reviewers reported", "reports", m.ReviewersSucceeded, "reviewers", m.ReviewersTotal)
+	w := fmt.Sprintf("only %d of %d reviewers reported: the review is incomplete and cannot approve", m.ReviewersSucceeded, m.ReviewersTotal)
+	if review.Verdict == domain.VerdictApprove {
+		review.Verdict = domain.VerdictComment
+		w += ", its approval is reported as comment"
+	}
+	return []string{w}
 }
 
 // TruncationMarker is appended to text conclave had to cut.

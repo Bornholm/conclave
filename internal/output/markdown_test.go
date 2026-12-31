@@ -55,6 +55,17 @@ func TestMarkdown(t *testing.T) {
 	if !strings.Contains(buf.String(), "_No findings in the pull request scope._") {
 		t.Error("empty review")
 	}
+	// Said whatever the options: it is about the review, not about the agents.
+	if strings.Contains(out, "Incomplete review") {
+		t.Error("2 of 3 reviewers make a complete review")
+	}
+	rv := sample()
+	rv.Meta.ReviewersSucceeded = 1
+	buf.Reset()
+	Markdown(&buf, rv, Options{})
+	if !strings.Contains(buf.String(), "**Incomplete review:** only 1 of 3 reviewers reported") {
+		t.Errorf("incomplete review not said:\n%s", buf.String())
+	}
 }
 
 func TestJSON(t *testing.T) {

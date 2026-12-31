@@ -269,6 +269,15 @@ type ReviewMeta struct {
 	Since *PreviousReview `json:"since,omitempty"`
 }
 
+// Incomplete reports whether too few of the reviewers left a report for the
+// review to approve: more than half of them failed, or a single one reported
+// when several were configured. A configuration with one reviewer asked for
+// that one only.
+func (m ReviewMeta) Incomplete() bool {
+	failed := m.ReviewersTotal - m.ReviewersSucceeded
+	return failed > 0 && (m.ReviewersSucceeded < 2 || 2*failed > m.ReviewersTotal)
+}
+
 // UnmarshalJSON accepts a numeric or string "id": agents disagree on the type
 // and a report must not be lost over it.
 func (f *Finding) UnmarshalJSON(data []byte) error {

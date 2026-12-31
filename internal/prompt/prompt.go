@@ -470,8 +470,10 @@ type CommentInput struct {
 	StartedOver bool
 	// ByHand says the review would have approved, had changes not been
 	// requested by hand while it ran.
-	ByHand   bool
-	MaxBytes int
+	ByHand bool
+	// Incomplete says too few reviewers reported for the review to approve.
+	Incomplete bool
+	MaxBytes   int
 	// KeepFrom is the lowest severity of a finding the comment must keep,
 	// each with its file: medium, or lower when the loop requests changes
 	// from lower.

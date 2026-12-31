@@ -276,6 +276,8 @@ func main() {
 		fmt.Println(`{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","delta":"thinking it over. "}}`)
 		fmt.Println(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":` + strconv.Quote(rep[:cut]) + `}}`)
 		time.Sleep(time.Minute)
+	case "lead-approving":
+		fmt.Print(strings.Replace(leadReport(), `"verdict": "request_changes"`, `"verdict": "approve"`, 1))
 	case "lead-timeout-approving":
 		// A lead that wrote a complete, approving consolidation, then is stopped.
 		rep := strings.Replace(leadReport(), `"verdict": "request_changes"`, `"verdict": "approve"`, 1)
